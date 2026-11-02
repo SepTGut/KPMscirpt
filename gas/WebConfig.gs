@@ -4,7 +4,7 @@
 
 var WEB_CONFIG = {
   VERSION: "1P-PROD",
-  DEFAULT_FIREBASE_DB_URL: "https://linefeedingdbt-default-rtdb.asia-southeast1.firebasedatabase.app",
+  DEFAULT_FIREBASE_DB_URL: "https://linefeedingdb-default-rtdb.asia-southeast1.firebasedatabase.app",
   DRIVE_FOLDER_NAME: "Bukti_Pengiriman_KPM",
   WORKSHOPS: ["Candi Sewu", "Tiron", "Sukosari", "Remul"],
   TEST_WORKSHOPS: ["Test0", "Test1"],
@@ -209,7 +209,8 @@ var _cachedSpreadsheetLocale = null;
 function createHyperlinkFormula(url, label) {
   if (!url) return "";
   var cleanLabel = String(label || '[Link]').replace(/"/g, '""');
-  return '=HYPERLINK("' + url + '", "' + cleanLabel + '")';
+  var cleanUrl = String(url).replace(/"/g, '""');
+  return '=HYPERLINK("' + cleanUrl + '", "' + cleanLabel + '")';
 }
 
 /**

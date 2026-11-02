@@ -315,6 +315,16 @@ function validateAndUpdateStatus(params) {
 
   var fullRange = sheet.getRange(MONITOR_START_ROW, 1, numDataRows, MONITOR_TOTAL_COLS);
   var allData = fullRange.getValues();
+  var allFormulas = fullRange.getFormulas();
+
+  // Preserve existing =HYPERLINK(...) and other cell formulas in memory
+  for (var fr = 0; fr < allData.length; fr++) {
+    for (var fc = 0; fc < MONITOR_TOTAL_COLS; fc++) {
+      if (allFormulas[fr][fc]) {
+        allData[fr][fc] = allFormulas[fr][fc];
+      }
+    }
+  }
 
   var matchingRows = [];
   var currentStatus = "";
@@ -454,7 +464,7 @@ function validateAndUpdateStatus(params) {
         var originCoord = "";
         var qMatch = prevGpsLink.match(/q=([^&"'\s\)]+)/i);
         if (qMatch) {
-          originCoord = qMatch[1];
+          originCoord = decodeURIComponent(qMatch[1]);
         }
         if (originCoord && currentCoordStr) {
           var routerUrl = "https://www.google.com/maps/dir/?api=1&origin=" + encodeURIComponent(originCoord) + "&destination=" + encodeURIComponent(currentCoordStr) + "&travelmode=driving";
@@ -514,10 +524,14 @@ function validateAndUpdateStatus(params) {
         var rAsal = String(firstRow[MONITOR_COL_WSAWAL - 1] || "");
         var rTujuan = String(firstRow[MONITOR_COL_WSTUJUAN - 1] || "");
         var ruteLengkap = (rAsal && rTujuan) ? (rAsal + " ➔ " + rTujuan) : (rAsal || rTujuan);
-        var fotoBerLink = extractHyperlinkUrl(firstRow[MONITOR_COL_FOTO_BER - 1], "", firstRow[MONITOR_COL_FOTO_BER - 1]);
-        var fotoTibLink = urlFoto || extractHyperlinkUrl(firstRow[MONITOR_COL_FOTO_TIB - 1], "", firstRow[MONITOR_COL_FOTO_TIB - 1]);
-        var gpsTrackLink = extractHyperlinkUrl(firstRow[MONITOR_COL_GPS_TRACK - 1], "", firstRow[MONITOR_COL_GPS_TRACK - 1]);
-        var fotoDiterimaLink = urlFotoDiterima || extractHyperlinkUrl(firstRow[MONITOR_COL_FOTO_DITERIMA - 1], "", firstRow[MONITOR_COL_FOTO_DITERIMA - 1]);
+        var fotoBerCell = firstRow[MONITOR_COL_FOTO_BER - 1];
+        var fotoTibCell = firstRow[MONITOR_COL_FOTO_TIB - 1];
+        var gpsTrackCell = firstRow[MONITOR_COL_GPS_TRACK - 1];
+        var fotoDiterimaCell = firstRow[MONITOR_COL_FOTO_DITERIMA - 1];
+        var fotoBerLink = extractHyperlinkUrl(fotoBerCell, String(fotoBerCell || ""), fotoBerCell);
+        var fotoTibLink = urlFoto || extractHyperlinkUrl(fotoTibCell, String(fotoTibCell || ""), fotoTibCell);
+        var gpsTrackLink = extractHyperlinkUrl(gpsTrackCell, String(gpsTrackCell || ""), gpsTrackCell);
+        var fotoDiterimaLink = urlFotoDiterima || extractHyperlinkUrl(fotoDiterimaCell, String(fotoDiterimaCell || ""), fotoDiterimaCell);
 
         appendTLogRecord({
           tanggal: String(firstRow[MONITOR_COL_POST_DATE - 1] || waktuSekarang).split(" ")[0],
@@ -608,6 +622,24 @@ function editLatestKpmItems(params) {
   if (!newItems || newItems.length === 0) {
     throw { code: "INVALID_MATERIAL", message: "KPM harus memiliki minimal 1 material barang." };
   }
+  if (newItems.length > 100) {
+    throw { code: "INVALID_MATERIAL", message: "Daftar barang tidak boleh melebihi 100 item." };
+  }
+
+  for (var v = 0; v < newItems.length; v++) {
+    var itemCheck = newItems[v];
+    var qtyText = String(itemCheck.qty || "").trim();
+    var parsedQty = Number(qtyText);
+    if (!/^\d+(?:\.\d+)?$/.test(qtyText) || !isFinite(parsedQty) || parsedQty <= 0) {
+      throw { code: "INVALID_QUANTITY", message: "Kuantitas untuk material '" + itemCheck.nama + "' harus berupa angka positif (> 0)." };
+    }
+    if (String(itemCheck.nama || "").trim().length > 200) {
+      throw { code: "INVALID_MATERIAL", message: "Nama material terlalu panjang." };
+    }
+    if (itemCheck.uom && WEB_CONFIG.UOMS.indexOf(String(itemCheck.uom).trim().toUpperCase()) === -1) {
+      throw { code: "INVALID_INPUT", message: "Satuan material tidak terdaftar dalam konfigurasi sistem." };
+    }
+  }
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = getMonitoringSheet(ss);
@@ -623,6 +655,15 @@ function editLatestKpmItems(params) {
 
   var fullRange = sheet.getRange(MONITOR_START_ROW, 1, numDataRows, MONITOR_TOTAL_COLS);
   var allData = fullRange.getValues();
+  var allFormulas = fullRange.getFormulas();
+
+  for (var fr = 0; fr < allData.length; fr++) {
+    for (var fc = 0; fc < MONITOR_TOTAL_COLS; fc++) {
+      if (allFormulas[fr][fc]) {
+        allData[fr][fc] = allFormulas[fr][fc];
+      }
+    }
+  }
 
   var matchingIndices = [];
   var activeGroupKpm = "";
@@ -684,6 +725,7 @@ function editLatestKpmItems(params) {
   var newRows = [];
   for (var j = 0; j < newItems.length; j++) {
     var itm = newItems[j];
+    var sourceRow = (j < matchingIndices.length) ? allData[matchingIndices[j]] : templateRow;
     var rowArray = new Array(MONITOR_TOTAL_COLS);
     for (var c = 0; c < MONITOR_TOTAL_COLS; c++) {
       rowArray[c] = "";
@@ -708,7 +750,11 @@ function editLatestKpmItems(params) {
       rowArray[MONITOR_COL_UOM - 1] = sanitizeSpreadsheetInput(sanitizeMaterialInput_(itm.uom || ""));
     }
 
-    rowArray[MONITOR_COL_QTY - 1] = itm.qty;
+    rowArray[MONITOR_COL_QTY - 1] = parseFloat(itm.qty) || 1;
+    rowArray[MONITOR_COL_BATCH - 1] = sourceRow[MONITOR_COL_BATCH - 1] || "";
+    rowArray[MONITOR_COL_QTYDISERAHKAN - 1] = (j < matchingIndices.length) ? (sourceRow[MONITOR_COL_QTYDISERAHKAN - 1] || "") : "";
+    rowArray[MONITOR_COL_SN - 1] = sourceRow[MONITOR_COL_SN - 1] || templateRow[MONITOR_COL_SN - 1] || "";
+    rowArray[MONITOR_COL_KET - 1] = (j < matchingIndices.length) ? (sourceRow[MONITOR_COL_KET - 1] || "") : "";
     rowArray[MONITOR_COL_PROYEK - 1] = sanitizeSpreadsheetInput(proyek);
     rowArray[MONITOR_COL_WBS - 1] = sanitizeSpreadsheetInput(wbs);
     rowArray[MONITOR_COL_PIC - 1] = sanitizeSpreadsheetInput(pic);
@@ -720,11 +766,11 @@ function editLatestKpmItems(params) {
     rowArray[MONITOR_COL_WKT_BERANGKAT - 1] = wktBer;
     rowArray[MONITOR_COL_WKT_TIBA - 1] = wktTib;
     rowArray[MONITOR_COL_DURASI - 1] = durasi;
-    rowArray[MONITOR_COL_FOTO_BER - 1] = fotoBer;
-    rowArray[MONITOR_COL_FOTO_TIB - 1] = fotoTib;
-    rowArray[MONITOR_COL_GPS_TRACK - 1] = gpsTrack;
+    rowArray[MONITOR_COL_FOTO_BER - 1] = (j === 0) ? fotoBer : "";
+    rowArray[MONITOR_COL_FOTO_TIB - 1] = (j === 0) ? fotoTib : "";
+    rowArray[MONITOR_COL_GPS_TRACK - 1] = (j === 0) ? gpsTrack : "";
     rowArray[MONITOR_COL_PENERIMA - 1] = penerima;
-    rowArray[MONITOR_COL_FOTO_DITERIMA - 1] = fotoDiterima;
+    rowArray[MONITOR_COL_FOTO_DITERIMA - 1] = (j === 0) ? fotoDiterima : "";
 
     newRows.push(rowArray);
   }
@@ -741,6 +787,20 @@ function editLatestKpmItems(params) {
     var diff = oldRowsCount - newCount;
     sheet.getRange(startSheetRow, 1, newCount, MONITOR_TOTAL_COLS).setValues(newRows);
     sheet.deleteRows(startSheetRow + newCount, diff);
+  }
+
+  // Re-sequence downstream Column A (MONITOR_COL_NO) if row count changed
+  if (newCount !== oldRowsCount) {
+    var updatedLastRow = sheet.getLastRow();
+    var afterGroupRow = startSheetRow + newCount;
+    if (updatedLastRow >= afterGroupRow) {
+      var downstreamCount = updatedLastRow - afterGroupRow + 1;
+      var noNums = new Array(downstreamCount);
+      for (var d = 0; d < downstreamCount; d++) {
+        noNums[d] = [(afterGroupRow + d) - MONITOR_START_ROW + 1];
+      }
+      sheet.getRange(afterGroupRow, MONITOR_COL_NO, downstreamCount, 1).setValues(noNums);
+    }
   }
 
   SpreadsheetApp.flush();
@@ -761,7 +821,7 @@ function editLatestKpmItems(params) {
  * so the recipient can scan the QR code and confirm receipt.
  */
 function stageArrival(params) {
-  var nomorKPM = (params.nomorKPM || params.kpmId || "").trim();
+  var nomorKPM = String(params.nomorKPM || params.kpmId || "").trim().toUpperCase();
   if (!nomorKPM) {
     throw { code: "INVALID_INPUT", message: "Nomor KPM wajib diisi." };
   }
@@ -806,7 +866,7 @@ function stageArrival(params) {
  * and saving the recipient's name to Column AA (MONITOR_COL_PENERIMA).
  */
 function confirmArrivalReceipt(params) {
-  var nomorKPM = sanitizeShortInput_(params.nomorKPM || params.kpmId || "");
+  var nomorKPM = sanitizeShortInput_(params.nomorKPM || params.kpmId || "").toUpperCase();
   var namaPenerima = sanitizeShortInput_(params.namaPenerima || params.penerima || params.recipientName || "");
   if (!nomorKPM) {
     throw { code: "INVALID_INPUT", message: "Nomor KPM wajib disertakan." };
@@ -830,7 +890,7 @@ function confirmArrivalReceipt(params) {
   var urlFotoDiterima = "";
   if (rawFotoDiterima && typeof uploadProofPhoto === "function") {
     try {
-      urlFotoDiterima = uploadProofPhoto(nomorKPM, "Diterima", rawFotoDiterima);
+      urlFotoDiterima = uploadProofPhoto(rawFotoDiterima, nomorKPM, "Diterima");
     } catch (photoErr) {
       Logger.log("uploadProofPhoto Foto Diterima error: " + photoErr.message);
     }
@@ -878,10 +938,10 @@ function confirmArrivalReceipt(params) {
 
 /**
  * Checks whether a specific KPM has been confirmed as received/arrived.
- * Uses high-speed CacheService first, falling back to spreadsheet query.
+ * Uses high-speed CacheService first, falling back to cached monitoring data.
  */
 function checkArrivalStatus(params, isIT) {
-  var nomorKPM = (params && (params.nomorKPM || params.kpmId || params.kpm)) ? String(params.nomorKPM || params.kpmId || params.kpm).trim() : "";
+  var nomorKPM = (params && (params.nomorKPM || params.kpmId || params.kpm)) ? String(params.nomorKPM || params.kpmId || params.kpm).trim().toUpperCase() : "";
   if (!nomorKPM) {
     throw { code: "INVALID_INPUT", message: "Nomor KPM wajib disertakan." };
   }
@@ -904,14 +964,15 @@ function checkArrivalStatus(params, isIT) {
     Logger.log("checkArrivalStatus cache notice: " + e.message);
   }
 
-  // 2. Query spreadsheet row (allow test records so check succeeds)
-  var allKpm = getKpmMonitoringData(true, true, true);
+  // 2. Query monitoring data using cache (confirmArrivalReceipt invalidates cache on write)
+  var allKpm = getKpmMonitoringData(true, false, true);
   for (var i = 0; i < allKpm.length; i++) {
     var item = allKpm[i];
-    if (item.nomor === nomorKPM || item.kpmId === nomorKPM) {
+    var itemNo = String(item.nomor || item.kpmId || "").trim().toUpperCase();
+    if (itemNo === nomorKPM) {
       var isTiba = (item.status === KPM_STATUS.TIBA || item.status === KPM_STATUS.SELESAI || !!item.penerima);
       return {
-        nomorKPM: nomorKPM,
+        nomorKPM: item.nomor || nomorKPM,
         isConfirmed: isTiba,
         status: item.status,
         penerima: item.penerima || "",
@@ -1336,14 +1397,15 @@ function checkDepartureStatus(params, isIT) {
     Logger.log("checkDepartureStatus cache notice: " + e.message);
   }
 
-  // 2. Query spreadsheet row
-  var allKpm = getKpmMonitoringData(true, true, true);
+  // 2. Query monitoring data using cache (confirmDepartureSecurity invalidates cache on write)
+  var allKpm = getKpmMonitoringData(true, false, true);
   for (var i = 0; i < allKpm.length; i++) {
     var item = allKpm[i];
-    if (item.nomor === nomorKPM || item.kpmId === nomorKPM) {
+    var itemNo = String(item.nomor || item.kpmId || "").trim().toUpperCase();
+    if (itemNo === nomorKPM) {
       var isJalan = (item.status === KPM_STATUS.BERANGKAT || item.status === KPM_STATUS.TIBA || item.status === KPM_STATUS.SELESAI);
       return {
-        nomorKPM: nomorKPM,
+        nomorKPM: item.nomor || nomorKPM,
         isConfirmed: isJalan,
         isRejected: false,
         isStaged: false,

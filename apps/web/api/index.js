@@ -8,6 +8,8 @@ const ALLOWED_ORIGINS = new Set([
 function getCorsOrigin(req) {
   const origin = req.headers?.origin || ''
   if (ALLOWED_ORIGINS.has(origin)) return origin
+  // Allow any *.vercel.app deployment preview domain
+  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(origin)) return origin
   // Allow localhost in development
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return origin
   return ''
@@ -19,7 +21,7 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=()',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.cartocdn.com https://server.arcgisonline.com https://lh3.googleusercontent.com https://drive.google.com; connect-src 'self' https://script.google.com https://*.firebasedatabase.app https://*.cartocdn.com https://server.arcgisonline.com; frame-ancestors 'none';",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.cartocdn.com https://server.arcgisonline.com https://lh3.googleusercontent.com https://drive.google.com https://api.qrserver.com; connect-src 'self' https://script.google.com https://*.firebasedatabase.app https://*.cartocdn.com https://server.arcgisonline.com https://accounts.google.com; frame-src https://accounts.google.com; frame-ancestors 'none';",
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains'
 }
 

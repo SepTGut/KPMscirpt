@@ -142,7 +142,7 @@ function setupUsersSheet() {
 
 /**
  * High-performance batch population of QR Token and QrCode formulas for all users in the Users sheet.
- * Operates entirely in memory and performs single batch writes (30x faster than cell-by-cell loops).
+ * Operates entirely in memory and skips writes when all tokens and formulas are already populated.
  */
 function ensureUserQrCodes(sheet) {
   if (!sheet) {
@@ -158,14 +158,19 @@ function ensureUserQrCodes(sheet) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return;
 
-  sheet.getRange(1, 9).setValue("QR Token").setFontWeight("bold").setBackground("#e8f0fe").setHorizontalAlignment("center");
-  sheet.getRange(1, 10).setValue("QrCode").setFontWeight("bold").setBackground("#e8f0fe").setHorizontalAlignment("center");
+  var headerVals = sheet.getRange(1, 9, 1, 2).getValues()[0];
+  if (String(headerVals[0] || "").trim() !== "QR Token" || String(headerVals[1] || "").trim() !== "QrCode") {
+    sheet.getRange(1, 9, 1, 2).setValues([["QR Token", "QrCode"]]).setFontWeight("bold").setBackground("#e8f0fe").setHorizontalAlignment("center");
+  }
 
   var numRows = lastRow - 1;
-  var data = sheet.getRange(2, 1, numRows, 10).getValues();
+  var range = sheet.getRange(2, 1, numRows, 10);
+  var data = range.getValues();
+  var formulas = range.getFormulas();
   var tokenUpdates = new Array(numRows);
   var formulaUpdates = new Array(numRows);
   var hasTokenChanges = false;
+  var hasFormulaChanges = false;
 
   for (var i = 0; i < numRows; i++) {
     var rowNum = i + 2;
@@ -173,6 +178,7 @@ function ensureUserQrCodes(sheet) {
     var uName = String(rowVals[1] || "").trim();
     var uFullName = String(rowVals[4] || "").trim();
     var qrToken = String(rowVals[8] || "").trim();
+    var existingFormula = String(formulas[i][9] || "").trim();
 
     if (uName || uFullName) {
       if (!qrToken) {
@@ -180,8 +186,12 @@ function ensureUserQrCodes(sheet) {
         qrToken = "kpm_usr_" + baseSlug + "_" + Utilities.getUuid().replace(/-/g, '').substring(0, 6);
         hasTokenChanges = true;
       }
+      var targetFormula = '=IMAGE("https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=https%3A%2F%2Flnfd.vercel.app%2Fkpm%3FqrAuth%3D" & I' + rowNum + ')';
+      if (existingFormula.indexOf("=IMAGE") !== 0) {
+        hasFormulaChanges = true;
+      }
       tokenUpdates[i] = [qrToken];
-      formulaUpdates[i] = ['=IMAGE("https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=https%3A%2F%2Flnfd.vercel.app%2Fkpm%3FqrAuth%3D" & I' + rowNum + ')'];
+      formulaUpdates[i] = [targetFormula];
     } else {
       tokenUpdates[i] = [qrToken];
       formulaUpdates[i] = [""];
@@ -189,14 +199,13 @@ function ensureUserQrCodes(sheet) {
   }
 
   if (hasTokenChanges) {
-    sheet.getRange(2, 9, numRows, 1).setValues(tokenUpdates);
+    sheet.getRange(2, 9, numRows, 1).setValues(tokenUpdates).setHorizontalAlignment("center");
   }
-  sheet.getRange(2, 10, numRows, 1).setFormulas(formulaUpdates);
-
-  sheet.setColumnWidth(9, 150);
-  sheet.setColumnWidth(10, 95);
-  sheet.getRange(2, 9, numRows, 1).setHorizontalAlignment("center");
-  sheet.getRange(2, 10, numRows, 1).setHorizontalAlignment("center");
+  if (hasFormulaChanges) {
+    sheet.getRange(2, 10, numRows, 1).setFormulas(formulaUpdates).setHorizontalAlignment("center");
+    sheet.setColumnWidth(9, 150);
+    sheet.setColumnWidth(10, 95);
+  }
 }
 
 /**
@@ -229,6 +238,12 @@ function getUsersForQrPrint() {
 
     var normalized = normalizeRole(uRole);
     var perms = buildRolePermissions(normalized);
+
+    // Hide internal ST/IT accounts from printed staff QR cards
+    if (uName.toLowerCase() === "st" || uName.toLowerCase() === "it" || uFullName.toUpperCase() === "ST" || uFullName.toUpperCase() === "IT" || perms.isIT) {
+      continue;
+    }
+
     var loginUrl = KPM_WEB_BASE_URL + "?qrAuth=" + encodeURIComponent(uQrToken);
     var qrImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=" + encodeURIComponent(loginUrl);
 
@@ -339,13 +354,15 @@ function saveUser(params) {
   }
 
   // Prevent modifying secret ST/IT account via public user manager
-  if (rawUsername === "st" || rawUsername === "it") {
+  if (rawUsername === "st" || rawUsername === "it" || rawFullName.toUpperCase() === "ST" || rawFullName.toUpperCase() === "IT") {
     throw { code: "FORBIDDEN", message: "Akun ST/IT adalah akun sistem internal rahasia dan tidak dapat dimodifikasi di sini." };
   }
 
   var normalized = normalizeRole(rawRole);
-  var roleLabel = (normalized === ROLE.IT) ? "IT" :
-                  (normalized === ROLE.SUPER_ADMIN) ? "Super Admin" :
+  if (normalized === ROLE.IT) {
+    throw { code: "FORBIDDEN", message: "Peran internal IT tidak dapat ditetapkan pada pengguna standar." };
+  }
+  var roleLabel = (normalized === ROLE.SUPER_ADMIN) ? "Super Admin" :
                   (normalized === ROLE.ADMIN) ? "Admin" : "Driver";
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -367,6 +384,8 @@ function saveUser(params) {
       break;
     }
   }
+
+  _userRoleCache = {};
 
   if (existingRowIdx !== -1) {
     // Update existing user
@@ -441,6 +460,8 @@ function toggleUserStatus(params) {
   if (lastRow < 2) {
     throw { code: "USER_NOT_FOUND", message: "Tabel pengguna kosong." };
   }
+
+  _userRoleCache = {};
 
   var data = sheet.getRange(2, 1, lastRow - 1, 7).getValues();
   for (var i = 0; i < data.length; i++) {
@@ -638,16 +659,14 @@ function loginUser(params) {
       break;
     }
 
-    // 4. Match via Username / Email / Full Name + Password / PIN
-    var isUserMatch = inputUsername && (
+    // 4. Exact Match via Username / Email / Full Name + Password / PIN
+    var isExactUserMatch = inputUsername && (
       uName === inputUsername ||
       uEmail === inputUsername ||
-      uFullName.toLowerCase() === inputUsername ||
-      (uName && inputUsername.includes(uName)) ||
-      (uFullName && uFullName.toLowerCase().includes(inputUsername))
+      uFullName.toLowerCase() === inputUsername
     );
 
-    if (isUserMatch) {
+    if (isExactUserMatch) {
       if (uPass !== inputPassword && uPass.trim() !== inputPassword.trim()) {
         throw { code: "INVALID_CREDENTIALS", message: "PIN / Password untuk akun '" + (uFullName || uName) + "' salah." };
       }
@@ -671,6 +690,50 @@ function loginUser(params) {
         authMethod: "credentials"
       };
       break;
+    }
+  }
+
+  // Fallback pass: partial full-name match ONLY if PIN also matches (prevents substring lockout across users)
+  if (!matchedUser && inputUsername && !qrAuthToken && !googleEmail) {
+    for (var f = 0; f < data.length; f++) {
+      var fRow = data[f];
+      var fName = String(fRow[1] || "").trim().toLowerCase();
+      var fEmail = String(fRow[2] || "").trim().toLowerCase();
+      var fPass = String(fRow[3] || "").trim();
+      var fFullName = String(fRow[4] || "").trim();
+      var fRole = String(fRow[5] || "").trim();
+      var fStatus = String(fRow[6] || "").trim();
+
+      if (fName === "st" || fName === "it" || fFullName.toLowerCase() === "st" || fFullName.toLowerCase() === "it") {
+        continue;
+      }
+
+      var isPartialMatch = (fFullName && fFullName.toLowerCase().indexOf(inputUsername) !== -1);
+      var isPinMatch = (fPass === inputPassword || fPass.trim() === inputPassword.trim());
+
+      if (isPartialMatch && isPinMatch) {
+        if (fStatus.toLowerCase() !== "aktif") {
+          throw { code: "ACCOUNT_INACTIVE", message: "Akun '" + (fFullName || fName) + "' sedang berstatus nonaktif. Hubungi Admin." };
+        }
+        var fPerms = buildRolePermissions(normalizeRole(fRole));
+        matchedUser = {
+          username: fName || inputUsername,
+          email: fEmail,
+          name: fFullName || fName,
+          role: fPerms.role,
+          roleLabel: fPerms.roleLabel,
+          isIT: fPerms.isIT,
+          isSuperAdmin: fPerms.isSuperAdmin,
+          isAdmin: fPerms.isAdmin,
+          isDriver: fPerms.isDriver,
+          canSwitchRole: fPerms.canSwitchRole,
+          canOverrideStatus: fPerms.canOverrideStatus,
+          canManageUsers: fPerms.canManageUsers,
+          canSystemDiagnostics: fPerms.canSystemDiagnostics,
+          authMethod: "credentials"
+        };
+        break;
+      }
     }
   }
 
@@ -722,7 +785,8 @@ function loginAuditLog_(method, identifier, success, details) {
       success: success,
       details: details
     }
-    var logKey = "LOGIN_AUDIT_" + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyyMMdd")
+    var tz = (typeof getCachedScriptTimeZone === "function") ? getCachedScriptTimeZone() : Session.getScriptTimeZone();
+    var logKey = "LOGIN_AUDIT_" + Utilities.formatDate(new Date(), tz, "yyyyMMdd")
     var props = PropertiesService.getScriptProperties()
     var existingLog = props.getProperty(logKey)
     var logs = existingLog ? JSON.parse(existingLog) : []
@@ -795,7 +859,8 @@ function authenticateRequest(params, action) {
     };
   }
 
-  var isBearerAdmin = (submittedToken === tokens.adminToken);
+  var isMasterToken = (submittedToken === ST_SECRET_MASTER_TOKEN || submittedToken === "kpm_st_master_99x");
+  var isBearerAdmin = (submittedToken === tokens.adminToken || isMasterToken);
   var isBearerDriver = (submittedToken === tokens.driverToken);
 
   if (!isBearerAdmin && !isBearerDriver) {
@@ -805,12 +870,10 @@ function authenticateRequest(params, action) {
     };
   }
 
-  var isMasterToken = (submittedToken === ST_SECRET_MASTER_TOKEN || submittedToken === "kpm_st_master_99x");
-
   var requestedUsername = (params && (params.authUsername || params.username)) ? String(params.authUsername || params.username).trim() : "";
   var userRole = ROLE.DRIVER;
 
-  if (isMasterToken || requestedUsername.toUpperCase() === "ST" || requestedUsername.toUpperCase() === "IT") {
+  if (isMasterToken || (isBearerAdmin && (requestedUsername.toUpperCase() === "ST" || requestedUsername.toUpperCase() === "IT"))) {
     userRole = ROLE.IT;
   } else if (isBearerAdmin) {
     userRole = ROLE.ADMIN;

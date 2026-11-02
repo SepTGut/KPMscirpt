@@ -285,56 +285,87 @@ function getKpmMonitoringData(includeArchived, bypassCache, isIT) {
     var uom = String(row[MONITOR_COL_UOM - 1] || "").trim();
 
     if (rawKpm) {
+      var isNewGroup = (rawKpm !== lastSeenKpm);
       lastSeenKpm = rawKpm;
-      lastSeenPic = String(row[MONITOR_COL_PIC - 1] || "").trim();
-      lastSeenDriver = String(row[MONITOR_COL_DRIVER - 1] || "").trim();
-      lastSeenProyek = String(row[MONITOR_COL_PROYEK - 1] || "").trim();
-      lastSeenWaktuBuat = String(row[MONITOR_COL_POST_DATE - 1] || "").trim();
-      lastSeenWaktuBer = String(row[MONITOR_COL_WKT_BERANGKAT - 1] || "").trim();
-      lastSeenWaktuTib = String(row[MONITOR_COL_WKT_TIBA - 1] || "").trim();
-      lastSeenDurasi = String(row[MONITOR_COL_DURASI - 1] || "").trim();
 
+      var rowPic = String(row[MONITOR_COL_PIC - 1] || "").trim();
+      var rowDriver = String(row[MONITOR_COL_DRIVER - 1] || "").trim();
+      var rowProyek = String(row[MONITOR_COL_PROYEK - 1] || "").trim();
+      var rowWaktuBuat = String(row[MONITOR_COL_POST_DATE - 1] || "").trim();
+      var rowWaktuBer = String(row[MONITOR_COL_WKT_BERANGKAT - 1] || "").trim();
+      var rowWaktuTib = String(row[MONITOR_COL_WKT_TIBA - 1] || "").trim();
+      var rowDurasi = String(row[MONITOR_COL_DURASI - 1] || "").trim();
       var rawStatus = String(row[MONITOR_COL_STATUS - 1] || '').trim();
-      var statusAkhir = normalizeKpmStatus(rawStatus);
-      if (!statusAkhir) statusAkhir = KPM_STATUS.BARU_DIBUAT;
-      lastSeenStatus = statusAkhir;
+      var rowStatusNorm = normalizeKpmStatus(rawStatus);
 
-      var wsAwal = String(row[MONITOR_COL_WSAWAL - 1] || "").trim();
-      var wsTujuan = String(row[MONITOR_COL_WSTUJUAN - 1] || "").trim();
-      if (!wsTujuan) {
-        var legacySeparator = wsAwal.indexOf("➔") !== -1 ? "➔" : (wsAwal.indexOf("->") !== -1 ? "->" : "");
+      var wsAwalRow = String(row[MONITOR_COL_WSAWAL - 1] || "").trim();
+      var wsTujuanRow = String(row[MONITOR_COL_WSTUJUAN - 1] || "").trim();
+      if (!wsTujuanRow) {
+        var legacySeparator = wsAwalRow.indexOf("➔") !== -1 ? "➔" : (wsAwalRow.indexOf("->") !== -1 ? "->" : "");
         if (legacySeparator) {
-          var legacyRoute = wsAwal.split(legacySeparator);
+          var legacyRoute = wsAwalRow.split(legacySeparator);
           if (legacyRoute.length === 2) {
-            wsAwal = legacyRoute[0].trim();
-            wsTujuan = legacyRoute[1].trim();
+            wsAwalRow = legacyRoute[0].trim();
+            wsTujuanRow = legacyRoute[1].trim();
           }
         }
       }
-      lastSeenWsAwal = wsAwal;
-      lastSeenWsTujuan = wsTujuan;
 
-      lastSeenBuktiBer = extractHyperlinkUrl(
+      var rowBuktiBer = extractHyperlinkUrl(
         displayData[i][MONITOR_COL_FOTO_BER - 1],
         photoAndGpsFormulas[i][0],
         displayData[i][MONITOR_COL_FOTO_BER - 1]
       );
-      lastSeenBuktiTib = extractHyperlinkUrl(
+      var rowBuktiTib = extractHyperlinkUrl(
         displayData[i][MONITOR_COL_FOTO_TIB - 1],
         photoAndGpsFormulas[i][1],
         displayData[i][MONITOR_COL_FOTO_TIB - 1]
       );
-      lastSeenGpsTrack = extractHyperlinkUrl(
+      var rowGpsTrack = extractHyperlinkUrl(
         displayData[i][MONITOR_COL_GPS_TRACK - 1],
         photoAndGpsFormulas[i][2],
         displayData[i][MONITOR_COL_GPS_TRACK - 1]
       );
-      lastSeenPenerima = String(row[MONITOR_COL_PENERIMA - 1] || "").trim();
-      lastSeenBuktiDiterima = extractHyperlinkUrl(
+      var rowPenerima = String(row[MONITOR_COL_PENERIMA - 1] || "").trim();
+      var rowBuktiDiterima = extractHyperlinkUrl(
         displayData[i][MONITOR_COL_FOTO_DITERIMA - 1],
         photoAndGpsFormulas[i][4],
         displayData[i][MONITOR_COL_FOTO_DITERIMA - 1]
       );
+
+      if (isNewGroup) {
+        lastSeenPic = rowPic;
+        lastSeenDriver = rowDriver;
+        lastSeenProyek = rowProyek;
+        lastSeenWaktuBuat = rowWaktuBuat;
+        lastSeenWaktuBer = rowWaktuBer;
+        lastSeenWaktuTib = rowWaktuTib;
+        lastSeenDurasi = rowDurasi;
+        lastSeenStatus = rowStatusNorm || KPM_STATUS.BARU_DIBUAT;
+        lastSeenWsAwal = wsAwalRow;
+        lastSeenWsTujuan = wsTujuanRow;
+        lastSeenBuktiBer = rowBuktiBer;
+        lastSeenBuktiTib = rowBuktiTib;
+        lastSeenGpsTrack = rowGpsTrack;
+        lastSeenPenerima = rowPenerima;
+        lastSeenBuktiDiterima = rowBuktiDiterima;
+      } else {
+        if (rowPic) lastSeenPic = rowPic;
+        if (rowDriver) lastSeenDriver = rowDriver;
+        if (rowProyek) lastSeenProyek = rowProyek;
+        if (rowWaktuBuat) lastSeenWaktuBuat = rowWaktuBuat;
+        if (rowWaktuBer) lastSeenWaktuBer = rowWaktuBer;
+        if (rowWaktuTib) lastSeenWaktuTib = rowWaktuTib;
+        if (rowDurasi) lastSeenDurasi = rowDurasi;
+        if (rowStatusNorm) lastSeenStatus = rowStatusNorm;
+        if (wsAwalRow) lastSeenWsAwal = wsAwalRow;
+        if (wsTujuanRow) lastSeenWsTujuan = wsTujuanRow;
+        if (rowBuktiBer) lastSeenBuktiBer = rowBuktiBer;
+        if (rowBuktiTib) lastSeenBuktiTib = rowBuktiTib;
+        if (rowGpsTrack) lastSeenGpsTrack = rowGpsTrack;
+        if (rowPenerima) lastSeenPenerima = rowPenerima;
+        if (rowBuktiDiterima) lastSeenBuktiDiterima = rowBuktiDiterima;
+      }
     }
 
     var kpm = rawKpm || (barang ? lastSeenKpm : "");

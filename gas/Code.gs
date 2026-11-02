@@ -54,6 +54,9 @@ function onOpen() {
     .addItem('📦 Inisialisasi Sheet Penerima (Recipients)', 'setupRecipientsSheet');
 
   var maintMenu = ui.createMenu('🛠️ Pemeliharaan & Format')
+    .addItem('⬇️ Loncat ke Baris Terakhir (Go to Latest)', 'goToLatestRow')
+    .addItem('➕ Loncat ke Baris Baru Kosong (Input Baru)', 'goToNextEmptyRow')
+    .addSeparator()
     .addItem('📐 Perbaiki Format Sheet (Fix Format)', 'fixFormat')
     .addItem('🧹 Bersihkan Baris Kosong', 'cleanOrphanedRows')
     .addItem('📡 Setup Kolom Tracking GPS', 'setupTrackingHeaders');
@@ -72,6 +75,12 @@ function onOpen() {
     .addSubMenu(maintMenu)
     .addSeparator()
     .addSubMenu(helpMenu)
+    .addToUi();
+
+  // Standalone top-level menu outside "Menu KPM" for instant access
+  ui.createMenu('⬇️ Baris Terakhir')
+    .addItem('⬇️ Loncat ke Baris Terakhir (Berisi Data)', 'goToLatestRow')
+    .addItem('➕ Loncat ke Baris Baru Kosong (Siap Ketik)', 'goToNextEmptyRow')
     .addToUi();
 }
 
@@ -684,7 +693,8 @@ function parseLogKedatanganRow_(row) {
   var tanggalStr = "";
   if (tanggalVal instanceof Date) {
     try {
-      tanggalStr = Utilities.formatDate(tanggalVal, Session.getScriptTimeZone() || "GMT+7", "dd/MM/yyyy");
+      var tz = (typeof getCachedScriptTimeZone === "function" ? getCachedScriptTimeZone() : Session.getScriptTimeZone()) || "GMT+7";
+      tanggalStr = Utilities.formatDate(tanggalVal, tz, "dd/MM/yyyy");
     } catch (e) {
       tanggalStr = String(tanggalVal);
     }

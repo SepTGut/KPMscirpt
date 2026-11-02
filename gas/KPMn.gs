@@ -95,7 +95,17 @@ function getPreviousActiveRow(sheet, currentRow) {
   if (lookback <= 0) return null;
 
   var startR = currentRow - lookback;
-  var block = sheet.getRange(startR, 1, lookback, MONITOR_TOTAL_COLS).getValues();
+  var range = sheet.getRange(startR, 1, lookback, MONITOR_TOTAL_COLS);
+  var block = range.getValues();
+  var formulaBlock = range.getFormulas();
+  for (var r = 0; r < block.length; r++) {
+    for (var c = 0; c < MONITOR_TOTAL_COLS; c++) {
+      if (formulaBlock[r][c]) {
+        block[r][c] = formulaBlock[r][c];
+      }
+    }
+  }
+
   for (var i = block.length - 1; i >= 0; i--) {
     var itemVal = block[i][MONITOR_COL_ITEM - 1];
     var nolfVal = block[i][MONITOR_COL_NOLF - 1];
@@ -210,7 +220,9 @@ function syncDownstreamGroupMetadata(sheet, row, col, newValue, currentNoLf) {
   var minCol = Math.min(MONITOR_COL_NOLF, col);
   var maxCol = Math.max(MONITOR_COL_NOLF, col);
   var numColsToRead = maxCol - minCol + 1;
-  var dataBlock = sheet.getRange(row + 1, minCol, count, numColsToRead).getValues();
+  var sliceRange = sheet.getRange(row + 1, minCol, count, numColsToRead);
+  var dataBlock = sliceRange.getValues();
+  var formulaBlock = sliceRange.getFormulas();
   var nolfOffset = MONITOR_COL_NOLF - minCol;
   var targetOffset = col - minCol;
   var targetColVals = new Array(count);
@@ -219,7 +231,8 @@ function syncDownstreamGroupMetadata(sheet, row, col, newValue, currentNoLf) {
   var scannedCount = 0;
   for (var i = 0; i < count; i++) {
     var rNoLf = dataBlock[i][nolfOffset] ? dataBlock[i][nolfOffset].toString().trim() : "";
-    targetColVals[i] = [dataBlock[i][targetOffset]];
+    var existingTargetVal = formulaBlock[i][targetOffset] || dataBlock[i][targetOffset];
+    targetColVals[i] = [existingTargetVal];
     scannedCount++;
     if (rNoLf === targetNoLf) {
       targetColVals[i][0] = newValue;
@@ -231,6 +244,9 @@ function syncDownstreamGroupMetadata(sheet, row, col, newValue, currentNoLf) {
 
   if (hasChanges) {
     sheet.getRange(row + 1, col, scannedCount, 1).setValues(targetColVals.slice(0, scannedCount));
+    if (typeof invalidateMonitoringCache === "function") {
+      invalidateMonitoringCache();
+    }
   }
 }
 
@@ -337,10 +353,16 @@ function onEdit(e) {
   if (effectiveRowCount > 1) {
     var range = sheet.getRange(effectiveStartRow, 1, effectiveRowCount, MONITOR_TOTAL_COLS);
     var allRows = range.getValues();
+    var allFormulas = range.getFormulas();
     var hasModifications = false;
 
     for (var i = 0; i < effectiveRowCount; i++) {
       var rowData = allRows[i];
+      for (var fc = 0; fc < MONITOR_TOTAL_COLS; fc++) {
+        if (allFormulas[i][fc]) {
+          rowData[fc] = allFormulas[i][fc];
+        }
+      }
       var kode = rowData[MONITOR_COL_KODE - 1] ? rowData[MONITOR_COL_KODE - 1].toString().trim() : "";
       var spek = rowData[MONITOR_COL_SPEK - 1] ? rowData[MONITOR_COL_SPEK - 1].toString().trim() : "";
 
@@ -353,6 +375,9 @@ function onEdit(e) {
 
     if (hasModifications) {
       range.setValues(allRows);
+    }
+    if (typeof invalidateMonitoringCache === "function") {
+      invalidateMonitoringCache();
     }
     return;
   }
@@ -367,6 +392,12 @@ function onEdit(e) {
 
   var rowRange = sheet.getRange(row, 1, 1, MONITOR_TOTAL_COLS);
   var rowData = rowRange.getValues()[0];
+  var rowFormulas = rowRange.getFormulas()[0];
+  for (var fc = 0; fc < MONITOR_TOTAL_COLS; fc++) {
+    if (rowFormulas[fc]) {
+      rowData[fc] = rowFormulas[fc];
+    }
+  }
   var modified = false;
 
   var autoNoValue = row - MONITOR_START_ROW + 1; // Row 10 = 1, Row 11 = 2, etc.
@@ -383,11 +414,13 @@ function onEdit(e) {
     if (col === MONITOR_COL_ITEM || col === MONITOR_COL_KODE || col === MONITOR_COL_NOLF) {
       clearRowDataInMemory(rowData);
       rowRange.setValues([rowData]);
+      if (typeof invalidateMonitoringCache === "function") invalidateMonitoringCache();
       return;
     }
     if (col === MONITOR_COL_SPEK && currentKode === "") {
       clearRowDataInMemory(rowData);
       rowRange.setValues([rowData]);
+      if (typeof invalidateMonitoringCache === "function") invalidateMonitoringCache();
       return;
     }
   }
@@ -449,7 +482,8 @@ function onEdit(e) {
     col === MONITOR_COL_DURASI || col === MONITOR_COL_FOTO_BER ||
     col === MONITOR_COL_FOTO_TIB || col === MONITOR_COL_GPS_TRACK ||
     col === MONITOR_COL_PENERIMA || col === MONITOR_COL_FOTO_DITERIMA) {
-    syncDownstreamGroupMetadata(sheet, row, col, cellVal, rowData[MONITOR_COL_NOLF - 1]);
+    var syncVal = rowFormulas[col - 1] || cellVal;
+    syncDownstreamGroupMetadata(sheet, row, col, syncVal, rowData[MONITOR_COL_NOLF - 1]);
   }
 
   // Case D: Editing "Kode Material" (Column 5 / Col E)
@@ -502,6 +536,9 @@ function onEdit(e) {
   if (modified) {
     rowRange.setValues([rowData]);
   }
+  if (typeof invalidateMonitoringCache === "function") {
+    invalidateMonitoringCache();
+  }
 }
 
 /**
@@ -522,10 +559,22 @@ function cleanOrphanedRows() {
   var numRows = lastRow - MONITOR_START_ROW + 1;
   var range = sheet.getRange(MONITOR_START_ROW, 1, numRows, MONITOR_TOTAL_COLS);
   var allRows = range.getValues();
+  var allFormulas = range.getFormulas();
+
+  for (var fr = 0; fr < allRows.length; fr++) {
+    for (var fc = 0; fc < MONITOR_TOTAL_COLS; fc++) {
+      if (allFormulas[fr][fc]) {
+        allRows[fr][fc] = allFormulas[fr][fc];
+      }
+    }
+  }
+
   var cleanedCount = 0;
   var testCount = 0;
 
   var retainedRows = [];
+  var activeGroupNoLf = "";
+  var activeGroupIsTest = false;
 
   for (var i = 0; i < allRows.length; i++) {
     var rowData = allRows[i];
@@ -539,10 +588,21 @@ function cleanOrphanedRows() {
     var driver = rowData[MONITOR_COL_DRIVER - 1] ? rowData[MONITOR_COL_DRIVER - 1].toString().trim() : "";
     var penerima = rowData[MONITOR_COL_PENERIMA - 1] ? rowData[MONITOR_COL_PENERIMA - 1].toString().trim() : "";
 
-    // 1. Check if row is testing data
-    var isTest = (typeof isTestRecord === 'function')
+    var rowIsTest = (typeof isTestRecord === 'function')
       ? isTestRecord(noLf, wsAwal, wsTujuan, pic, driver, penerima)
       : (noLf.toUpperCase().indexOf("TEST") !== -1 || wsAwal === "Test0" || wsAwal === "Test1" || wsTujuan === "Test0" || wsTujuan === "Test1" || pic.toUpperCase() === "IT" || pic.toUpperCase() === "ST" || driver.toUpperCase() === "IT" || driver.toUpperCase() === "ST" || penerima.toUpperCase() === "IT" || penerima.toUpperCase() === "ST");
+
+    if (noLf) {
+      if (noLf !== activeGroupNoLf) {
+        activeGroupNoLf = noLf;
+        activeGroupIsTest = rowIsTest;
+      } else if (rowIsTest) {
+        activeGroupIsTest = true;
+      }
+    }
+
+    // 1. Check if row or its parent KPM group is testing data
+    var isTest = rowIsTest || ((kode !== "" || spek !== "") && activeGroupIsTest);
 
     if (isTest) {
       testCount++;
@@ -569,8 +629,16 @@ function cleanOrphanedRows() {
     retainedRows.push(rowData);
   }
 
-  // Compact sheet if any row was removed
-  if (retainedRows.length < allRows.length) {
+  // Re-sequence Column A (MONITOR_COL_NO) and compact sheet if any row was removed or re-numbered
+  var needsMonitorWrite = (retainedRows.length < allRows.length);
+  for (var r = 0; r < retainedRows.length; r++) {
+    if (retainedRows[r][MONITOR_COL_NO - 1] !== (r + 1)) {
+      retainedRows[r][MONITOR_COL_NO - 1] = r + 1;
+      needsMonitorWrite = true;
+    }
+  }
+
+  if (needsMonitorWrite) {
     var writeBack = [];
     for (var r = 0; r < retainedRows.length; r++) {
       writeBack.push(retainedRows[r]);
@@ -599,16 +667,18 @@ function cleanOrphanedRows() {
           cleanRecs.push([rName]);
         }
       }
-      var recWrite = [];
-      for (var cr = 0; cr < cleanRecs.length; cr++) recWrite.push(cleanRecs[cr]);
-      while (recWrite.length < recVals.length) recWrite.push([""]);
-      recRange.setValues(recWrite);
+      if (cleanRecs.length < recVals.length) {
+        var recWrite = [];
+        for (var cr = 0; cr < cleanRecs.length; cr++) recWrite.push(cleanRecs[cr]);
+        while (recWrite.length < recVals.length) recWrite.push([""]);
+        recRange.setValues(recWrite);
+      }
     }
   } catch (eRec) {
     Logger.log("Recipients test purge notice: " + eRec.message);
   }
 
-  // 4. Purge test residues from Users sheet
+  // 4. Purge test residues from Users sheet while preserving Col 10 =IMAGE(...) formulas
   try {
     var usrSheetName = (typeof USERS_SHEET_NAME !== 'undefined') ? USERS_SHEET_NAME : "Users";
     var usrSheet = ss.getSheetByName(usrSheetName);
@@ -616,23 +686,41 @@ function cleanOrphanedRows() {
       var uCols = usrSheet.getLastColumn();
       var uRange = usrSheet.getRange(2, 1, usrSheet.getLastRow() - 1, uCols);
       var uVals = uRange.getValues();
+      var uFormulas = uRange.getFormulas();
       var cleanUsers = [];
       for (var ux = 0; ux < uVals.length; ux++) {
+        for (var ufc = 0; ufc < uCols; ufc++) {
+          if (uFormulas[ux][ufc]) {
+            uVals[ux][ufc] = uFormulas[ux][ufc];
+          }
+        }
         var uUsername = String(uVals[ux][1] || "").trim().toLowerCase();
         var uFullName = String(uVals[ux][4] || "").trim().toUpperCase();
         var uRole = String(uVals[ux][5] || "").trim().toUpperCase();
-        if (uUsername !== "st" && uUsername !== "it" && uFullName !== "ST" && uFullName !== "IT" && uRole !== "IT") {
+        if ((uUsername || uFullName) && uUsername !== "st" && uUsername !== "it" && uFullName !== "ST" && uFullName !== "IT" && uRole !== "IT") {
           cleanUsers.push(uVals[ux]);
         }
       }
-      var uWrite = [];
-      for (var cu = 0; cu < cleanUsers.length; cu++) uWrite.push(cleanUsers[cu]);
-      while (uWrite.length < uVals.length) {
-        var blankU = new Array(uCols);
-        for (var bc = 0; bc < uCols; bc++) blankU[bc] = "";
-        uWrite.push(blankU);
+      if (cleanUsers.length < uVals.length) {
+        var uWrite = [];
+        for (var cu = 0; cu < cleanUsers.length; cu++) {
+          var targetRowNum = cu + 2;
+          cleanUsers[cu][0] = cu + 1;
+          if (uCols >= 10 && cleanUsers[cu][8]) {
+            cleanUsers[cu][9] = '=IMAGE("https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=https%3A%2F%2Flnfd.vercel.app%2Fkpm%3FqrAuth%3D" & I' + targetRowNum + ')';
+          }
+          uWrite.push(cleanUsers[cu]);
+        }
+        while (uWrite.length < uVals.length) {
+          var blankU = new Array(uCols);
+          for (var bc = 0; bc < uCols; bc++) blankU[bc] = "";
+          uWrite.push(blankU);
+        }
+        uRange.setValues(uWrite);
+        if (typeof _userRoleCache !== "undefined") {
+          _userRoleCache = {};
+        }
       }
-      uRange.setValues(uWrite);
     }
   } catch (eUsr) {
     Logger.log("Users test purge notice: " + eUsr.message);
@@ -687,12 +775,18 @@ function printKpmM() {
 
   var lastRow = sheet.getLastRow();
 
-  // Determine active row's No. LF (if any) and latest No. LF in sheet
+  // Determine active row's No. LF (resolving upward if cursor is on a sub-row with blank No LF)
   var activeRow = sheet.getActiveCell().getRow();
   var selectedNoLf = "";
   if (activeRow >= MONITOR_START_ROW) {
     selectedNoLf = sheet.getRange(activeRow, MONITOR_COL_NOLF).getValue() || "";
     selectedNoLf = selectedNoLf.toString().trim();
+    if (!selectedNoLf) {
+      var prevActive = getPreviousActiveRow(sheet, activeRow + 1);
+      if (prevActive && prevActive.noLf) {
+        selectedNoLf = prevActive.noLf;
+      }
+    }
   }
 
   var latestNoLf = "";
@@ -734,17 +828,21 @@ function printKpmM() {
     noLampiranKpm: ""
   };
 
-  // Collect all material rows matching targetNoLfStr in 1 batch table read
+  // Collect all material rows matching targetNoLfStr in 1 batch table read (including sub-rows with blank No LF)
   var numDataRows = lastRow - MONITOR_START_ROW + 1;
   if (numDataRows > 0) {
     var allRows = sheet.getRange(MONITOR_START_ROW, 1, numDataRows, MONITOR_TOTAL_COLS).getValues();
+    var activeGroupNoLf = "";
 
     for (var i = 0; i < allRows.length; i++) {
       var rowArray = allRows[i];
       var rNoLf = rowArray[MONITOR_COL_NOLF - 1];
+      if (rNoLf && rNoLf.toString().trim() !== "") {
+        activeGroupNoLf = rNoLf.toString().trim();
+      }
 
-      if (rNoLf) {
-        var rNoLfStr = rNoLf.toString().trim();
+      if (activeGroupNoLf) {
+        var rNoLfStr = activeGroupNoLf;
         var isMatch = (rNoLfStr.toLowerCase() === targetNoLfStr.toLowerCase()) ||
           (targetNoLfStr.length < 10 && rNoLfStr.toLowerCase().indexOf(targetNoLfStr.toLowerCase()) === 0);
 
@@ -957,4 +1055,90 @@ function printKpmBlank() {
 // Function alias for menu/trigger compatibility
 function PrintKPM_Blank() {
   printKpmBlank();
+}
+
+// ============================================
+// QUICK NAVIGATION HELPERS (Canvas Button Actions)
+// ============================================
+
+/**
+ * Jumps directly to the last active row with data in the sheet.
+ * Perfect for assigning to a Drawing Button (Insert > Drawing) placed in the frozen header.
+ */
+function goToLatestRow() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getActiveSheet();
+  var sheetNameLower = sheet.getName().trim().toLowerCase();
+  var isMonitorSheet = (sheetNameLower === MONITOR_SHEET_NAME_LOWER || MONITOR_SHEET_ALIASES.indexOf(sheetNameLower) !== -1);
+
+  if (isMonitorSheet) {
+    var lastRow = sheet.getLastRow();
+    var targetRow = MONITOR_START_ROW;
+
+    if (lastRow >= MONITOR_START_ROW) {
+      var numRows = lastRow - MONITOR_START_ROW + 1;
+      var range = sheet.getRange(MONITOR_START_ROW, 1, numRows, 6);
+      var values = range.getValues();
+
+      for (var i = values.length - 1; i >= 0; i--) {
+        var rNoLf = String(values[i][MONITOR_COL_NOLF - 1] || "").trim();
+        var rKode = String(values[i][MONITOR_COL_KODE - 1] || "").trim();
+        var rSpek = String(values[i][MONITOR_COL_SPEK - 1] || "").trim();
+        if (rNoLf || rKode || rSpek) {
+          targetRow = MONITOR_START_ROW + i;
+          break;
+        }
+      }
+    }
+
+    var targetCell = sheet.getRange(targetRow, MONITOR_COL_NOLF);
+    sheet.setActiveRange(targetCell);
+    ss.toast("Berada di baris data terakhir: Baris " + targetRow, "Navigasi Cepat", 3);
+  } else {
+    var maxR = Math.max(sheet.getLastRow(), 1);
+    var maxC = Math.max(sheet.getLastColumn(), 1);
+    var targetCell = sheet.getRange(maxR, 1);
+    sheet.setActiveRange(targetCell);
+    ss.toast("Berada di baris " + maxR + ", kolom 1", "Navigasi Cepat", 3);
+  }
+}
+
+/**
+ * Jumps directly to the next empty row ready for new data input.
+ */
+function goToNextEmptyRow() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getActiveSheet();
+  var sheetNameLower = sheet.getName().trim().toLowerCase();
+  var isMonitorSheet = (sheetNameLower === MONITOR_SHEET_NAME_LOWER || MONITOR_SHEET_ALIASES.indexOf(sheetNameLower) !== -1);
+
+  if (isMonitorSheet) {
+    var lastRow = sheet.getLastRow();
+    var targetRow = MONITOR_START_ROW;
+
+    if (lastRow >= MONITOR_START_ROW) {
+      var numRows = lastRow - MONITOR_START_ROW + 1;
+      var range = sheet.getRange(MONITOR_START_ROW, 1, numRows, 6);
+      var values = range.getValues();
+
+      for (var i = values.length - 1; i >= 0; i--) {
+        var rNoLf = String(values[i][MONITOR_COL_NOLF - 1] || "").trim();
+        var rKode = String(values[i][MONITOR_COL_KODE - 1] || "").trim();
+        var rSpek = String(values[i][MONITOR_COL_SPEK - 1] || "").trim();
+        if (rNoLf || rKode || rSpek) {
+          targetRow = MONITOR_START_ROW + i + 1;
+          break;
+        }
+      }
+    }
+
+    var targetCell = sheet.getRange(targetRow, MONITOR_COL_NOLF);
+    sheet.setActiveRange(targetCell);
+    ss.toast("Siap input data baru di Baris " + targetRow, "Input Baru", 3);
+  } else {
+    var nextR = Math.max(sheet.getLastRow() + 1, 1);
+    var targetCell = sheet.getRange(nextR, 1);
+    sheet.setActiveRange(targetCell);
+    ss.toast("Siap di baris baru: " + nextR, "Input Baru", 3);
+  }
 }

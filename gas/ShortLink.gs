@@ -125,7 +125,7 @@ function createShortSecurityLink(nomorKPM) {
  * Resolves a short ID back to the full KPM number.
  * Checks Firebase RTDB first, then Google Sheets backup sheet.
  */
-function resolveShortLink(params) {
+function resolveShortLink(params, isIT) {
   var shortId = (params && (params.shortId || params.id || params.code)) ? String(params.shortId || params.id || params.code).trim().toLowerCase() : "";
   if (!shortId) {
     throw { code: "INVALID_INPUT", message: "Short ID wajib disertakan." };
@@ -173,18 +173,22 @@ function resolveShortLink(params) {
     Logger.log("resolveShortLink Spreadsheet error: " + sheetErr.message);
   }
 
-  // 3. Fallback: Check active monitoring sheet for matching sequence number
+  // 3. Fallback: Check active monitoring sheet for matching sequence number (supports both k### and s###)
   try {
-    var allKpm = getKpmMonitoringData(true, false, true);
+    var allowTest = (isIT !== undefined) ? Boolean(isIT) : true;
+    var allKpm = getKpmMonitoringData(true, false, allowTest);
     for (var m = 0; m < allKpm.length; m++) {
       var kpmNum = allKpm[m].nomor || allKpm[m].kpmId || "";
       var numMatch = kpmNum.match(/(\d+)/);
-      if (numMatch && ("k" + numMatch[1].toLowerCase()) === shortId) {
-        return {
-          shortId: shortId,
-          nomorKPM: kpmNum,
-          source: "monitor_scan"
-        };
+      if (numMatch) {
+        var seqLower = numMatch[1].toLowerCase();
+        if (("k" + seqLower) === shortId || ("s" + seqLower) === shortId) {
+          return {
+            shortId: shortId,
+            nomorKPM: kpmNum,
+            source: "monitor_scan"
+          };
+        }
       }
     }
   } catch (scanErr) {}
@@ -217,16 +221,19 @@ function setupShortLinksSheet() {
 function saveShortLinkToSheet(shortId, nomorKPM) {
   var sheet = setupShortLinksSheet();
   var lastRow = sheet.getLastRow();
+  var nowIso = new Date().toISOString();
   if (lastRow >= 2) {
-    var ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-    for (var i = 0; i < ids.length; i++) {
-      if (String(ids[i][0]).trim().toLowerCase() === shortId.toLowerCase()) {
-        // Already recorded
+    var existing = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+    for (var i = 0; i < existing.length; i++) {
+      if (String(existing[i][0]).trim().toLowerCase() === shortId.toLowerCase()) {
+        if (String(existing[i][1]).trim() !== String(nomorKPM).trim()) {
+          sheet.getRange(i + 2, 2, 1, 2).setValues([[nomorKPM, nowIso]]);
+        }
         return;
       }
     }
   }
-  sheet.appendRow([shortId, nomorKPM, new Date().toISOString()]);
+  sheet.appendRow([shortId, nomorKPM, nowIso]);
 }
 
 /**

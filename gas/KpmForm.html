@@ -643,6 +643,15 @@
 
     // Render the current draft list. An explicit empty row keeps the table
     // readable before the first material is entered.
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function renderItems() {
       var body = document.getElementById('itemsBody');
       body.innerHTML = '';
@@ -659,11 +668,11 @@
       items.forEach(function (item, index) {
         var row = document.createElement('tr');
         row.innerHTML =
-          '<td class="kode">' + item.kode + '</td>' +
-          '<td>' + item.nama + '</td>' +
-          '<td>' + item.spesifikasi + '</td>' +
-          '<td class="qty">' + item.qty + '</td>' +
-          '<td>' + item.satuan + '</td>' +
+          '<td class="kode">' + escapeHtml(item.kode) + '</td>' +
+          '<td>' + escapeHtml(item.nama) + '</td>' +
+          '<td>' + escapeHtml(item.spesifikasi) + '</td>' +
+          '<td class="qty">' + escapeHtml(item.qty) + '</td>' +
+          '<td>' + escapeHtml(item.satuan) + '</td>' +
           '<td><span class="remove-btn" onclick="removeItem(' + index + ')" title="Hapus">×</span></td>';
         body.appendChild(row);
       });

@@ -171,6 +171,21 @@ if (fs.existsSync(webConfigGsFile) && fs.existsSync(kpmnGsFile)) {
 }
 
 // 6. Check KPM Status Constants & State Machine in gas/WebConfig.gs
+// 6. Check KPM Status Constants & State Machine in gas/WebConfig.gs and appsscript.json access
+const appsscriptJsonFile = path.join(rootDir, 'gas/appsscript.json');
+if (fs.existsSync(appsscriptJsonFile)) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(appsscriptJsonFile, 'utf8'));
+    if (manifest?.webapp?.access === 'ANYONE_ANONYMOUS') {
+      passed.push('gas/appsscript.json webapp.access is set to ANYONE_ANONYMOUS (prevents ServiceLogin redirects)');
+    } else {
+      issues.push(`gas/appsscript.json webapp.access is '${manifest?.webapp?.access}' instead of 'ANYONE_ANONYMOUS'!`);
+    }
+  } catch (e) {
+    issues.push(`Failed to parse gas/appsscript.json: ${e.message}`);
+  }
+}
+
 if (fs.existsSync(webConfigGsFile)) {
   const webConfigGs = fs.readFileSync(webConfigGsFile, 'utf8');
   const transitionsMatch = webConfigGs.match(/var\s+STATUS_TRANSITIONS\s*=\s*(?:Object\.freeze\()?\s*\{([\s\S]*?)\}/);

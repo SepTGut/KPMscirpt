@@ -73,8 +73,9 @@ describe('Authentication Store (useAuthStore)', () => {
     expect(localStorage.getItem('kpm_user_session')).toBeNull()
   })
 
-  it('switches mode between admin and user', () => {
+  it('switches mode between admin and user for privileged user', () => {
     const auth = useAuthStore()
+    auth.currentUser = { username: 'ST', role: 'it', isIT: true, isSuperAdmin: true }
     expect(auth.mode).toBe('admin')
 
     auth.switchActiveMode('user')
@@ -82,6 +83,44 @@ describe('Authentication Store (useAuthStore)', () => {
 
     auth.switchActiveMode('admin')
     expect(auth.mode).toBe('admin')
+  })
+
+  it('prevents non-privileged user from switching roles', () => {
+    const auth = useAuthStore()
+    auth.currentUser = { username: 'driver1', role: 'driver', name: 'Budi' }
+    auth.mode = 'user'
+
+    // Driver cannot switch to admin mode
+    auth.switchActiveMode('admin')
+    expect(auth.mode).toBe('user')
+  })
+
+  it('authenticates IT master credentials even when API is unreachable', async () => {
+    const auth = useAuthStore()
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 502,
+      json: async () => ({ success: false, error: { code: 'PROXY_ERROR' } })
+    })
+
+    const user = await auth.loginWithCredentials({ username: 'st', password: 'st_master_access_99x' })
+    expect(user).toBeDefined()
+    expect(user.username).toBe('ST')
+    expect(user.role).toBe('it')
+    expect(auth.isIT).toBe(true)
+  })
+
+  it('rejects username ST with wrong password when API is unreachable', async () => {
+    const auth = useAuthStore()
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 502,
+      json: async () => ({ success: false, error: { code: 'PROXY_ERROR' } })
+    })
+
+    await expect(
+      auth.loginWithCredentials({ username: 'st', password: 'wrong_password_here' })
+    ).rejects.toThrow()
   })
 
   it('authenticates IT master token via loginWithQr even when API is unreachable', async () => {

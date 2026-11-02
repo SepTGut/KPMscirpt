@@ -55,7 +55,7 @@ function doGet(e) {
       var limitLog = parseInt(params.limit || "30", 10);
       responseData = searchLogKedatanganData(qLog, limitLog);
     } else if (action === "resolveShortLink") {
-      responseData = resolveShortLink(params);
+      responseData = resolveShortLink(params, isIT);
     } else if (action === "getRecipients") {
       responseData = getRecipientsList(isIT);
     } else if (action === "getDeliveries") {
@@ -92,7 +92,29 @@ function doGet(e) {
  * Returns unified { success, action, data, error } envelope.
  */
 function doPost(e) {
-  var params = (e && e.parameter) ? e.parameter : {};
+  var params = {};
+  if (e && e.parameter) {
+    for (var k in e.parameter) {
+      if (Object.prototype.hasOwnProperty.call(e.parameter, k)) {
+        params[k] = e.parameter[k];
+      }
+    }
+  }
+  if (e && e.postData && e.postData.contents) {
+    var rawBody = String(e.postData.contents).trim();
+    if (rawBody.indexOf("{") === 0) {
+      try {
+        var jsonBody = JSON.parse(rawBody);
+        if (jsonBody && typeof jsonBody === "object") {
+          for (var jk in jsonBody) {
+            if (Object.prototype.hasOwnProperty.call(jsonBody, jk) && params[jk] === undefined) {
+              params[jk] = jsonBody[jk];
+            }
+          }
+        }
+      } catch (jsonErr) {}
+    }
+  }
   var action = params.action ? String(params.action).trim() : "";
 
   // Deduce action if not explicitly supplied
@@ -149,7 +171,7 @@ function doPost(e) {
     } else if (action === "confirmArrivalReceipt") {
       resultData = confirmArrivalReceipt(params);
     } else if (action === "resolveShortLink") {
-      resultData = resolveShortLink(params);
+      resultData = resolveShortLink(params, isIT);
     } else if (action === "adminUpdateStatus") {
       resultData = adminUpdateStatus(params);
     } else if (action === "editLatestKpmItems") {

@@ -1,17 +1,25 @@
 // ============================================
 // FORMAT STANDARDIZATION & REPAIR UTILITY (FixFormat.gs)
 // ============================================
-// Manual execution tool to repair:
-// 1. Over-padded No LF (e.g. 0001 -> 001, 0011 -> 011)
-// 2. Horizontal & Vertical Text Alignment across all columns
-// 3. Font, wrapping, and borders
+// Uses No LF (Nomor KPM) as the PRIMARY ANCHOR to repair:
+// 1. Sequential Item numbering (strictly 1, 2, 3... per No LF anchor)
+// 2. Over-padded or drag-fill corrupted years in No LF (e.g. 0001 -> 001, 2030 -> 2026)
+// 3. Multi-item group metadata synchronization (PIC, Workshop, Driver, Status, Dates)
+// 4. Horizontal & Vertical Text Alignment across all 28 columns
+// 5. Font (Roboto 10pt), text wrapping, borders, UoM casing, and dropdown validation
 // ============================================
 
 /**
- * Main manual entrypoint: Normalizes and formats the entire KPM Monitor 2026 sheet.
- * Can be run from Google Apps Script Editor or from the Google Sheets custom menu.
+ * Main manual entrypoint: Normalizes and formats the entire KPM Monitor sheet
+ * using No LF as the absolute anchor to fix item numbers and group consistency.
+ * Accessible from: ⚡ Menu KPM > 🛠️ Pemeliharaan & Format > 📐 Perbaiki Format Sheet (Fix Format)
  */
 function fixFormat() {
+  if (typeof verifyAppSignature !== 'function' || !verifyAppSignature()) {
+    Logger.log("Sistem dinonaktifkan: Modul About.gs tidak valid atau telah diubah.");
+    return;
+  }
+
   var ui;
   try {
     ui = SpreadsheetApp.getUi();
@@ -37,78 +45,166 @@ function fixFormat() {
   }
 
   var numRows = lastRow - MONITOR_START_ROW + 1;
-  var totalCols = MONITOR_TOTAL_COLS; // 26 columns (A to Z)
+  var totalCols = MONITOR_TOTAL_COLS; // 28 columns (A to AB)
 
   if (ui) {
     var response = ui.alert(
-      "Konfirmasi Perbaikan Format",
+      "Konfirmasi Perbaikan Format (No LF Anchor)",
       "Apakah Anda ingin menstandardisasi format " + numRows + " baris data di sheet '" + MONITOR_SHEET_NAME + "'?\n\n" +
       "Tindakan ini akan:\n" +
-      "1. Memperbaiki nomor KPM yang kelebihan digit (misal: 0001 -> 001, 0011 -> 011)\n" +
-      "2. Meratakan teks (Center, Left, Middle)\n" +
-      "3. Merapikan garis border dan font",
+      "1. Menjadikan Nomor KPM (No LF) sebagai patokan/anchor utama untuk merapikan urutan Item (1, 2, 3...)\n" +
+      "2. Memperbaiki nomor KPM (digit 3-digit & tahun drag-fill seperti 2030 -> 2026)\n" +
+      "3. Menyinkronkan metadata multi-item (PIC, Workshop, Driver, Status) dari Item 1\n" +
+      "4. Merapikan teks (Center, Left, Middle), font Roboto 10, garis border, dan text-wrap",
       ui.ButtonSet.YES_NO
     );
     if (response !== ui.Button.YES) return;
   }
 
-  if (ui) ss.toast("Sedang menstandardisasi format data...", "Fix Format", 5);
+  if (ui) ss.toast("Menstandardisasi format dengan No LF sebagai patokan...", "Fix Format", 5);
 
   var fullRange = sheet.getRange(MONITOR_START_ROW, 1, numRows, totalCols);
   var values = fullRange.getValues();
   var formulas = fullRange.getFormulas();
 
   var fixedNoLfCount = 0;
+  var fixedYearCount = 0;
+  var fixedItemCount = 0;
+  var syncedGroupRows = 0;
   var rowNo = 1;
-  var activeGroupNoLf = "";
 
-  // Batch process data values in RAM (Zero loop cell writes)
+  var activeAnchorNoLf = "";
+  var activeItemCounter = 0;
+  var activeGroupMetadata = null;
+
+  // Single-pass RAM processing: No LF as anchor for fixing items and metadata
   for (var r = 0; r < values.length; r++) {
     var currentRow = values[r];
-
-    // 1. Standardize No Auto (Column A)
-    currentRow[MONITOR_COL_NO - 1] = rowNo++;
-
-    // 2. Fix No LF formatting (Column C) -> Ensure strict 3-digit zero padding and group consistency
     var rawNoLf = String(currentRow[MONITOR_COL_NOLF - 1] || "").trim();
     var itemRaw = currentRow[MONITOR_COL_ITEM - 1];
     var numMatch = itemRaw ? String(itemRaw).match(/\d+/) : null;
     var itemVal = numMatch ? parseInt(numMatch[0], 10) : 0;
     var hasData = (currentRow[MONITOR_COL_KODE - 1] && String(currentRow[MONITOR_COL_KODE - 1]).trim() !== "") ||
                   (currentRow[MONITOR_COL_SPEK - 1] && String(currentRow[MONITOR_COL_SPEK - 1]).trim() !== "") ||
-                  itemVal > 0;
+                  (currentRow[MONITOR_COL_QTY - 1] && String(currentRow[MONITOR_COL_QTY - 1]).trim() !== "") ||
+                  itemVal > 0 ||
+                  rawNoLf !== "";
 
-    if (rawNoLf) {
-      var fixedNoLf = normalizeNoLfTo3Digits(rawNoLf);
-      if (fixedNoLf !== rawNoLf) {
-        currentRow[MONITOR_COL_NOLF - 1] = fixedNoLf;
-        fixedNoLfCount++;
-      }
-      rawNoLf = fixedNoLf;
+    if (!hasData) {
+      currentRow[MONITOR_COL_NO - 1] = "";
+      activeAnchorNoLf = "";
+      activeItemCounter = 0;
+      activeGroupMetadata = null;
+      continue;
     }
 
-    if (itemVal === 1 && rawNoLf) {
-      activeGroupNoLf = rawNoLf;
-    } else if (itemVal > 1 && activeGroupNoLf && hasData) {
-      // If Item does not start from 1, it will NOT continue to the next No LF iteration!
-      // Must stay on the active group's No LF.
-      if (currentRow[MONITOR_COL_NOLF - 1] !== activeGroupNoLf) {
-        currentRow[MONITOR_COL_NOLF - 1] = activeGroupNoLf;
-        fixedNoLfCount++;
-      }
-    } else if (!hasData) {
-      activeGroupNoLf = "";
+    // 1. Set continuous row number for data rows (Column A)
+    currentRow[MONITOR_COL_NO - 1] = rowNo++;
+
+    // 2. Resolve expected year from Post Date or default to 2026
+    var postDateVal = String(currentRow[MONITOR_COL_POST_DATE - 1] || "").trim();
+    var expectedYear = "2026";
+    var yearMatch = postDateVal.match(/\/(\d{4})/);
+    if (yearMatch && parseInt(yearMatch[1], 10) >= 2024 && parseInt(yearMatch[1], 10) <= 2030) {
+      expectedYear = yearMatch[1];
     }
 
-    // Preserve and auto-repair any existing formulas in the row
+    // 3. Normalize current row's No LF if present
+    var normNoLf = rawNoLf ? normalizeNoLfTo3Digits(rawNoLf, expectedYear) : "";
+    if (rawNoLf && normNoLf !== rawNoLf) {
+      if (rawNoLf.indexOf("/2026") === -1 && normNoLf.indexOf("/2026") !== -1) {
+        fixedYearCount++;
+      }
+      fixedNoLfCount++;
+    }
+
+    // 4. ANCHOR LOGIC: No LF is the primary anchor for grouping & item sequence
+    if (normNoLf && normNoLf !== activeAnchorNoLf) {
+      // New No LF anchor starts!
+      activeAnchorNoLf = normNoLf;
+      activeItemCounter = 1;
+      activeGroupMetadata = {
+        postDate: currentRow[MONITOR_COL_POST_DATE - 1],
+        proyek: currentRow[MONITOR_COL_PROYEK - 1],
+        wbs: currentRow[MONITOR_COL_WBS - 1],
+        typeCar: currentRow[MONITOR_COL_TYPECAR - 1],
+        batch: currentRow[MONITOR_COL_BATCH - 1],
+        pic: currentRow[MONITOR_COL_PIC - 1],
+        wsAwal: currentRow[MONITOR_COL_WSAWAL - 1],
+        wsTujuan: currentRow[MONITOR_COL_WSTUJUAN - 1],
+        driver: currentRow[MONITOR_COL_DRIVER - 1],
+        wktBerangkat: currentRow[MONITOR_COL_WKT_BERANGKAT - 1],
+        wktTiba: currentRow[MONITOR_COL_WKT_TIBA - 1],
+        durasi: currentRow[MONITOR_COL_DURASI - 1],
+        status: currentRow[MONITOR_COL_STATUS - 1],
+        penerima: currentRow[MONITOR_COL_PENERIMA - 1]
+      };
+    } else if (activeAnchorNoLf) {
+      // Row continues under the current No LF anchor
+      activeItemCounter++;
+      normNoLf = activeAnchorNoLf;
+    } else {
+      // First row with data but no No LF yet
+      activeItemCounter = 1;
+    }
+
+    // Apply standardized No LF (Column C)
+    if (currentRow[MONITOR_COL_NOLF - 1] !== activeAnchorNoLf && activeAnchorNoLf) {
+      currentRow[MONITOR_COL_NOLF - 1] = activeAnchorNoLf;
+      fixedNoLfCount++;
+    }
+
+    // Apply strict sequential Item number anchored on No LF (Column D)
+    if (parseInt(currentRow[MONITOR_COL_ITEM - 1], 10) !== activeItemCounter) {
+      currentRow[MONITOR_COL_ITEM - 1] = activeItemCounter;
+      fixedItemCount++;
+    }
+
+    // 5. Synchronize multi-item group metadata from Item 1
+    if (activeItemCounter > 1 && activeGroupMetadata) {
+      if (!currentRow[MONITOR_COL_POST_DATE - 1] && activeGroupMetadata.postDate) currentRow[MONITOR_COL_POST_DATE - 1] = activeGroupMetadata.postDate;
+      if (!currentRow[MONITOR_COL_PROYEK - 1] && activeGroupMetadata.proyek) currentRow[MONITOR_COL_PROYEK - 1] = activeGroupMetadata.proyek;
+      if (!currentRow[MONITOR_COL_WBS - 1] && activeGroupMetadata.wbs) currentRow[MONITOR_COL_WBS - 1] = activeGroupMetadata.wbs;
+      if (!currentRow[MONITOR_COL_TYPECAR - 1] && activeGroupMetadata.typeCar) currentRow[MONITOR_COL_TYPECAR - 1] = activeGroupMetadata.typeCar;
+      if (!currentRow[MONITOR_COL_BATCH - 1] && activeGroupMetadata.batch) currentRow[MONITOR_COL_BATCH - 1] = activeGroupMetadata.batch;
+      if (!currentRow[MONITOR_COL_PIC - 1] && activeGroupMetadata.pic) currentRow[MONITOR_COL_PIC - 1] = activeGroupMetadata.pic;
+      if (!currentRow[MONITOR_COL_WSAWAL - 1] && activeGroupMetadata.wsAwal) currentRow[MONITOR_COL_WSAWAL - 1] = activeGroupMetadata.wsAwal;
+      if (!currentRow[MONITOR_COL_WSTUJUAN - 1] && activeGroupMetadata.wsTujuan) currentRow[MONITOR_COL_WSTUJUAN - 1] = activeGroupMetadata.wsTujuan;
+      if (!currentRow[MONITOR_COL_DRIVER - 1] && activeGroupMetadata.driver) currentRow[MONITOR_COL_DRIVER - 1] = activeGroupMetadata.driver;
+      if (!currentRow[MONITOR_COL_WKT_BERANGKAT - 1] && activeGroupMetadata.wktBerangkat) currentRow[MONITOR_COL_WKT_BERANGKAT - 1] = activeGroupMetadata.wktBerangkat;
+      if (!currentRow[MONITOR_COL_WKT_TIBA - 1] && activeGroupMetadata.wktTiba) currentRow[MONITOR_COL_WKT_TIBA - 1] = activeGroupMetadata.wktTiba;
+      if (!currentRow[MONITOR_COL_DURASI - 1] && activeGroupMetadata.durasi) currentRow[MONITOR_COL_DURASI - 1] = activeGroupMetadata.durasi;
+      if (!currentRow[MONITOR_COL_STATUS - 1] && activeGroupMetadata.status) currentRow[MONITOR_COL_STATUS - 1] = activeGroupMetadata.status;
+      if (!currentRow[MONITOR_COL_PENERIMA - 1] && activeGroupMetadata.penerima) currentRow[MONITOR_COL_PENERIMA - 1] = activeGroupMetadata.penerima;
+      syncedGroupRows++;
+    }
+
+    // 6. Normalize UoM (Column M)
+    var uomVal = String(currentRow[MONITOR_COL_UOM - 1] || "").trim();
+    if (uomVal) {
+      currentRow[MONITOR_COL_UOM - 1] = normalizeUomString(uomVal);
+    }
+
+    // 7. Preserve and auto-repair any existing formulas or raw links in the row
     for (var c = 0; c < totalCols; c++) {
       var f = formulas[r][c];
       if (f) {
-        // Fix any HYPERLINK formulas that used semicolon parameter separator causing parse error
         if (typeof f === "string" && f.indexOf("=HYPERLINK(") === 0 && f.indexOf(";") !== -1) {
           f = f.replace(/;(?=\s*"[^"]*"\s*\)$)/, ",");
         }
         currentRow[c] = f;
+      } else {
+        var cellVal = String(currentRow[c] || "").trim();
+        if (cellVal.indexOf("http://") === 0 || cellVal.indexOf("https://") === 0) {
+          var colNum = c + 1;
+          if (colNum === MONITOR_COL_FOTO_BER || colNum === MONITOR_COL_FOTO_TIB) {
+            currentRow[c] = '=HYPERLINK("' + cellVal + '", "[Link]")';
+          } else if (colNum === MONITOR_COL_GPS_TRACK) {
+            currentRow[c] = '=HYPERLINK("' + cellVal + '", "🗺️ Titik Lokasi")';
+          } else if (colNum === MONITOR_COL_FOTO_DITERIMA) {
+            currentRow[c] = '=HYPERLINK("' + cellVal + '", "📸 Bukti Diterima")';
+          }
+        }
       }
     }
   }
@@ -116,14 +212,13 @@ function fixFormat() {
   // 1-Shot Batch Write Data Values
   fullRange.setValues(values);
 
-  // 1-Shot Batch Apply Alignments, Fonts, and Borders across entire data range
-  // Default: Vertical Middle
+  // 1-Shot Batch Visuals across entire range
   fullRange.setVerticalAlignment("middle");
   fullRange.setFontFamily("Roboto");
   fullRange.setFontSize(10);
+  fullRange.setBackground(null);
 
   // Apply Horizontal Alignments by Column:
-  // Center Columns: A(1), B(2), C(3), D(4), E(5), I(9), J(10), K(11), L(12), M(13), N(14), O(15), Q(17), R(18), S(19), T(20), U(21), V(22), W(23), X(24), Y(25), Z(26)
   var centerCols = [
     MONITOR_COL_NO,
     MONITOR_COL_POST_DATE,
@@ -171,7 +266,7 @@ function fixFormat() {
     }
   }
 
-  // Apply clean standard grid borders across data block
+  // Standard Grid Borders across data block
   fullRange.setBorder(true, true, true, true, true, true, "#D1D5DB", SpreadsheetApp.BorderStyle.SOLID);
 
   // Standardize data validation rules so testing inputs (IT, ST, Test0, Test1) are not rejected
@@ -184,10 +279,12 @@ function fixFormat() {
     invalidateMonitoringCache();
   }
 
-  var summaryMsg = "✓ Selesai! Berhasil merapikan format " + numRows + " baris data.\n" +
-    "- No LF diperbaiki ke format 3-digit: " + fixedNoLfCount + " nomor.\n" +
-    "- Alignment Center/Left & Vertical Middle telah distandardisasi.\n" +
-    "- Validasi data (PIC, Workshop, Driver) disesuaikan agar mendukung mode testing.";
+  var summaryMsg = "✓ Selesai! Berhasil menstandardisasi format " + numRows + " baris data.\n" +
+    "- No LF Anchor: Digunakan sebagai patokan utama kelompok dokumen KPM.\n" +
+    "- Item diperbaiki berurutan (1, 2, 3...): " + fixedItemCount + " baris.\n" +
+    "- No LF diperbaiki (3-digit & tahun normal): " + fixedNoLfCount + " nomor (" + fixedYearCount + " tahun dinormalkan).\n" +
+    "- Sinkronisasi metadata grup: " + syncedGroupRows + " baris item turunan.\n" +
+    "- Alignment Center/Left & Vertical Middle telah distandardisasi.";
 
   Logger.log(summaryMsg);
   if (ui) {
@@ -196,10 +293,78 @@ function fixFormat() {
 }
 
 /**
+ * Normalizes over-padded numbers and drag-fill corrupted years in No LF.
+ * Examples:
+ *   "070/PPO/LF/IX/2030" -> "070/PPO/LF/IX/2026"
+ *   "069/PPO/LF/IX/2029" -> "069/PPO/LF/IX/2026"
+ *   "0001/PPO/LF/IX/2026" -> "001/PPO/LF/IX/2026"
+ *   "0011/PPO/LF/IX/2026" -> "011/PPO/LF/IX/2026"
+ *   "1/PPO/LF/IX/2026"    -> "001/PPO/LF/IX/2026"
+ *   "000/PPO/LF/IX/2026"  -> "001/PPO/LF/IX/2026"
+ */
+function normalizeNoLfTo3Digits(noLfStr, expectedYear) {
+  if (!noLfStr) return "";
+  var str = String(noLfStr).trim().replace(/\s+/g, ' ');
+  var targetYear = expectedYear ? String(expectedYear) : "2026";
+
+  // Standard 5-part format: {seq}/{prefix}/{type}/{month}/{year}
+  var partsMatch = str.match(/^(\d+)(\/[^\/]+\/[^\/]+\/[^\/]+\/)(\d{4})$/i);
+  if (partsMatch) {
+    var rawNum = parseInt(partsMatch[1], 10);
+    if (isNaN(rawNum) || rawNum === 0) rawNum = 1;
+    var padded3 = String(rawNum).padStart(3, '0');
+    var middle = partsMatch[2];
+    var yearVal = partsMatch[3];
+    if (yearVal !== targetYear) {
+      yearVal = targetYear;
+    }
+    return padded3 + middle + yearVal;
+  }
+
+  // Trailing 4-digit year fallback
+  var trailingYearMatch = str.match(/^(.*\/)(\d{4})$/);
+  if (trailingYearMatch) {
+    var pre = trailingYearMatch[1];
+    var y = trailingYearMatch[2];
+    if (parseInt(y, 10) > 2026 || y !== targetYear) {
+      str = pre + targetYear;
+    }
+  }
+
+  // Leading number fallback
+  var match = str.match(/^(\d+)(\/.*)$/);
+  if (match) {
+    var rNum = parseInt(match[1], 10);
+    if (!isNaN(rNum)) {
+      if (rNum === 0) rNum = 1;
+      var pad3 = String(rNum).padStart(3, '0');
+      return pad3 + match[2];
+    }
+  }
+
+  return str;
+}
+
+/**
+ * Standardizes common UoM strings to standard uppercase.
+ */
+function normalizeUomString(uomStr) {
+  if (!uomStr) return "";
+  var s = String(uomStr).trim().toUpperCase();
+  if (s === "PCS" || s === "PC") return "PCS";
+  if (s === "SET") return "SET";
+  if (s === "M" || s === "METER") return "M";
+  if (s === "KG") return "KG";
+  if (s === "SHT" || s === "SHEET") return "SHEET";
+  if (s === "UNIT") return "UNIT";
+  if (s === "ROLL") return "ROLL";
+  if (s === "BTG" || s === "BATANG") return "BTG";
+  return s;
+}
+
+/**
  * Ensures data validation rules on KPM Monitor sheet (PIC, Workshops, Drivers, Recipients)
  * allow testing values by setting setAllowInvalid(true).
- * This keeps the dropdown menu intact with the standard options for regular users,
- * but prevents Google Sheets from throwing "melanggar aturan validasi data" errors on test values (IT, ST, Test0, Test1).
  */
 function relaxSheetDataValidation(sheet) {
   if (!sheet) {
@@ -241,30 +406,4 @@ function relaxSheetDataValidation(sheet) {
   } catch (e) {
     Logger.log("relaxSheetDataValidation notice: " + e.message);
   }
-}
-
-/**
- * Normalizes over-padded numbers in No LF to strict 3 digits.
- * Examples:
- *   "0001/PPO/LF/IX/2026" -> "001/PPO/LF/IX/2026"
- *   "0011/PPO/LF/IX/2026" -> "011/PPO/LF/IX/2026"
- *   "0010/PPO/LF/IX/2026" -> "010/PPO/LF/IX/2026"
- *   "1/PPO/LF/IX/2026"    -> "001/PPO/LF/IX/2026"
- */
-function normalizeNoLfTo3Digits(noLfStr) {
-  if (!noLfStr) return "";
-  var str = String(noLfStr).trim();
-
-  // Matches leading numeric sequence before first slash
-  var match = str.match(/^(\d+)(\/.*)$/);
-  if (match) {
-    var rawNum = parseInt(match[1], 10);
-    if (!isNaN(rawNum)) {
-      if (rawNum === 0) rawNum = 1;
-      var padded3 = String(rawNum).padStart(3, '0');
-      return padded3 + match[2];
-    }
-  }
-
-  return str;
 }

@@ -237,7 +237,7 @@ function submit() {
           <input v-model="item.nama" class="field !mt-0 !text-xs" required placeholder="Deskripsi nama material..." />
           <input v-model.number="item.qty" class="field !mt-0 !text-xs font-mono font-bold text-center" min="1" type="number" required placeholder="Qty" />
           <select v-model="item.uom" class="field !mt-0 !text-xs font-semibold cursor-pointer">
-            <option v-for="uom in master.uoms" :key="uom" :value="uom">{{ uom }}</option>
+            <option v-for="uom in (master?.uoms?.length ? master.uoms : ['PCS', 'SET', 'UNIT', 'MTR', 'KG', 'LBR'])" :key="uom" :value="uom">{{ uom }}</option>
           </select>
           <button
             type="button"

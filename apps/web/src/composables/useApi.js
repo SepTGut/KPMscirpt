@@ -83,9 +83,9 @@ if (typeof window !== 'undefined') {
 
 // ─── Main API Function ───────────────────────────────────────
 export async function requestApi(action, options = {}, authState = {}) {
-  const maxRetries = options.retries !== undefined ? options.retries : 2
-  const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS
   const isGet = options.method === 'GET'
+  const maxRetries = options.retries !== undefined ? options.retries : (isGet ? 2 : 0)
+  const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS
 
   // Build params for dedup key and caching
   const params = new URLSearchParams(options.body || {})
