@@ -12,10 +12,14 @@
 <head>
   <base target="_top">
   <meta charset="UTF-8">
-  <title><?= (data && data.isBlank) ? 'Lembar KPM Kosong' : 'Preview KPM' ?></title>
+  <title>
+    <?= (data && data.isBlank) ? 'Lembar KPM Kosong' : 'Preview KPM' ?>
+  </title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Roboto:wght@400;500;700&display=swap"
+    rel="stylesheet">
   <style>
     /* Print-first layout: physical millimetres are used so the preview matches
    the letter-landscape paper size selected in @page. */
@@ -62,6 +66,7 @@
       color: white;
       box-shadow: 0 2px 6px rgba(26, 115, 232, 0.35);
     }
+
     .btnPrint:hover {
       background: linear-gradient(135deg, #185abc, #174ea6);
       transform: translateY(-1px);
@@ -74,6 +79,7 @@
       border: 1px solid #dadce0 !important;
       box-shadow: 0 1px 2px rgba(60, 64, 67, 0.1);
     }
+
     .btnClose:hover {
       background: #f8fafd;
       color: #202124;
@@ -440,11 +446,20 @@
   <!-- These controls are useful on screen and intentionally hidden for print. -->
   <div class="toolbar">
     <button class="btnPrint" onclick="window.print()">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="6 9 6 2 18 2 18 9" />
+        <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+        <rect x="6" y="14" width="12" height="8" />
+      </svg>
       <span>PRINT DOKUMEN</span>
     </button>
     <button class="btnClose" onclick="google.script.host.close()">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
       <span>TUTUP</span>
     </button>
   </div>
@@ -503,8 +518,11 @@ for(var g = 0; g < groups.length; g++){
         </td>
         <? if (!data || !data.isBlank) { ?>
         <td class="printDate">
-          <strong>Dicetak :</strong> <?= data.tanggalCetak ?><br>
-          <strong>Halaman :</strong> <?= pageNo ?> dari <?= data.totalPage ?>
+          <strong>Dicetak :</strong>
+          <?= data.tanggalCetak ?><br>
+          <strong>Halaman :</strong>
+          <?= pageNo ?> dari
+          <?= data.totalPage ?>
         </td>
         <? } ?>
       </tr>
@@ -619,11 +637,11 @@ for(var g = 0; g < groups.length; g++){
     <!-- Signature lines paired with 3 QR codes -->
     <table class="sign">
       <tr>
-        <!-- 1. Pengendalian Produksi + QR 1 (No. LF) -->
+        <!-- 1. Distribusi LineFeeding + QR 1 (No. LF) -->
         <td class="sign-col">
           <div class="sign-box">
             <div class="sign-field">
-              <div class="sign-role">Pengendalian Produksi</div>
+              <div class="sign-role">Distribusi LineFeeding</div>
               <div class="sign-space"></div>
               <div class="sign-line">_________________________</div>
             </div>
@@ -645,7 +663,9 @@ for(var g = 0; g < groups.length; g++){
             </div>
             <? if (!data.isBlank) { ?>
             <div class="sign-qr-wrap">
-              <div class="qrcode-target" data-val="<?= data.securityUrl || ('https://lnfd.vercel.app/kpm/gate?kpm=' + encodeURIComponent(barcodeData)) ?>"></div>
+              <div class="qrcode-target"
+                data-val="<?= data.securityUrl || ('https://lnfd.vercel.app/kpm/gate?kpm=' + encodeURIComponent(barcodeData)) ?>">
+              </div>
             </div>
             <? } ?>
           </div>
@@ -661,7 +681,9 @@ for(var g = 0; g < groups.length; g++){
             </div>
             <? if (!data.isBlank) { ?>
             <div class="sign-qr-wrap">
-              <div class="qrcode-target" data-val="<?= data.shortRecipientUrl || ('https://lnfd.vercel.app/kpm/confirm?kpm=' + encodeURIComponent(barcodeData)) ?>"></div>
+              <div class="qrcode-target"
+                data-val="<?= data.shortRecipientUrl || ('https://lnfd.vercel.app/kpm/confirm?kpm=' + encodeURIComponent(barcodeData)) ?>">
+              </div>
             </div>
             <? } ?>
           </div>
@@ -724,7 +746,7 @@ for(var g = 0; g < groups.length; g++){
           if (typeof google !== 'undefined' && google.script && google.script.host) {
             google.script.host.close();
           }
-        } catch (e) {}
+        } catch (e) { }
       }, 350);
     };
   </script>
