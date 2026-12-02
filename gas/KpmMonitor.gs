@@ -284,6 +284,32 @@ function getKpmMonitoringData(includeArchived, bypassCache, isIT) {
     var qty = String(row[MONITOR_COL_QTY - 1] || "").trim();
     var uom = String(row[MONITOR_COL_UOM - 1] || "").trim();
 
+    // PERFORMA: URL hyperlink diekstrak SEKALI per baris dan dipakai ulang di
+    // kedua blok di bawah. Sebelumnya 4 kolom yang sama diekstrak dua kali
+    // (4 panggilan di dalam if(rawKpm) + 4 panggilan lagi sesudahnya), jadi
+    // 8 extractHyperlinkUrl per baris padahal cukup 4.
+    var rowBuktiBer = extractHyperlinkUrl(
+      row[MONITOR_COL_FOTO_BER - 1],
+      photoAndGpsFormulas[i][0],
+      row[MONITOR_COL_FOTO_BER - 1]
+    );
+    var rowBuktiTib = extractHyperlinkUrl(
+      row[MONITOR_COL_FOTO_TIB - 1],
+      photoAndGpsFormulas[i][1],
+      row[MONITOR_COL_FOTO_TIB - 1]
+    );
+    var rowGpsTrack = extractHyperlinkUrl(
+      row[MONITOR_COL_GPS_TRACK - 1],
+      photoAndGpsFormulas[i][2],
+      row[MONITOR_COL_GPS_TRACK - 1]
+    );
+    var rowPenerima = String(row[MONITOR_COL_PENERIMA - 1] || "").trim();
+    var rowBuktiDiterima = extractHyperlinkUrl(
+      row[MONITOR_COL_FOTO_DITERIMA - 1],
+      photoAndGpsFormulas[i][4],
+      row[MONITOR_COL_FOTO_DITERIMA - 1]
+    );
+
     if (rawKpm) {
       var isNewGroup = (rawKpm !== lastSeenKpm);
       lastSeenKpm = rawKpm;
@@ -310,28 +336,6 @@ function getKpmMonitoringData(includeArchived, bypassCache, isIT) {
           }
         }
       }
-
-      var rowBuktiBer = extractHyperlinkUrl(
-        displayData[i][MONITOR_COL_FOTO_BER - 1],
-        photoAndGpsFormulas[i][0],
-        displayData[i][MONITOR_COL_FOTO_BER - 1]
-      );
-      var rowBuktiTib = extractHyperlinkUrl(
-        displayData[i][MONITOR_COL_FOTO_TIB - 1],
-        photoAndGpsFormulas[i][1],
-        displayData[i][MONITOR_COL_FOTO_TIB - 1]
-      );
-      var rowGpsTrack = extractHyperlinkUrl(
-        displayData[i][MONITOR_COL_GPS_TRACK - 1],
-        photoAndGpsFormulas[i][2],
-        displayData[i][MONITOR_COL_GPS_TRACK - 1]
-      );
-      var rowPenerima = String(row[MONITOR_COL_PENERIMA - 1] || "").trim();
-      var rowBuktiDiterima = extractHyperlinkUrl(
-        displayData[i][MONITOR_COL_FOTO_DITERIMA - 1],
-        photoAndGpsFormulas[i][4],
-        displayData[i][MONITOR_COL_FOTO_DITERIMA - 1]
-      );
 
       if (isNewGroup) {
         lastSeenPic = rowPic;
@@ -381,26 +385,11 @@ function getKpmMonitoringData(includeArchived, bypassCache, isIT) {
     var wsAwal = String(row[MONITOR_COL_WSAWAL - 1] || "").trim() || lastSeenWsAwal;
     var wsTujuan = String(row[MONITOR_COL_WSTUJUAN - 1] || "").trim() || lastSeenWsTujuan;
     var lokasi = wsAwal && wsTujuan ? wsAwal + " ➔ " + wsTujuan : (wsAwal || wsTujuan);
-    var buktiBerangkat = extractHyperlinkUrl(
-      displayData[i][MONITOR_COL_FOTO_BER - 1],
-      photoAndGpsFormulas[i][0],
-      displayData[i][MONITOR_COL_FOTO_BER - 1]
-    ) || lastSeenBuktiBer;
-    var buktiTiba = extractHyperlinkUrl(
-      displayData[i][MONITOR_COL_FOTO_TIB - 1],
-      photoAndGpsFormulas[i][1],
-      displayData[i][MONITOR_COL_FOTO_TIB - 1]
-    ) || lastSeenBuktiTib;
-    var gpsTrack = extractHyperlinkUrl(
-      displayData[i][MONITOR_COL_GPS_TRACK - 1],
-      photoAndGpsFormulas[i][2],
-      displayData[i][MONITOR_COL_GPS_TRACK - 1]
-    ) || lastSeenGpsTrack;
-    var buktiDiterima = extractHyperlinkUrl(
-      displayData[i][MONITOR_COL_FOTO_DITERIMA - 1],
-      photoAndGpsFormulas[i][4],
-      displayData[i][MONITOR_COL_FOTO_DITERIMA - 1]
-    ) || lastSeenBuktiDiterima;
+    // Pakai hasil ekstraksi di awal loop (anti duplikasi), dengan fallback grup.
+    var buktiBerangkat = rowBuktiBer || lastSeenBuktiBer;
+    var buktiTiba = rowBuktiTib || lastSeenBuktiTib;
+    var gpsTrack = rowGpsTrack || lastSeenGpsTrack;
+    var buktiDiterima = rowBuktiDiterima || lastSeenBuktiDiterima;
 
     var isTest = (typeof isTestRecord === 'function')
       ? isTestRecord(kpm, wsAwal, wsTujuan, lastSeenPic, lastSeenDriver, penerima)

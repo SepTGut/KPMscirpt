@@ -2,6 +2,144 @@
 // REST API ROUTING & DISPATCHER (Router.gs)
 // ============================================
 
+// ============================================
+// SINGLE SOURCE OF TRUTH: ACTION REGISTRY
+// ============================================
+// Sebelumnya daftar action ditulis 4 kali terpisah (MUTATION_ACTIONS,
+// allowedGetActions, WRITE_ACTIONS, allowedPostActions) dan sudah tidak
+// konsisten: "getRecipients" ada di GET tapi tidak di MUTATION_ACTIONS,
+// sementara beberapa action muncul di POST namun tidak di GET tanpa alasan
+// yang terdokumentasi. Satu registry di bawah ini menghilangkan divergensi.
+
+/**
+ * Semua action yang valid, beserta sifatnya.
+ *   write  : true  -> memodifikasi spreadsheet (wajib POST + ScriptLock)
+ *   get    : true  -> boleh dipanggil via HTTP GET
+ *   public : true  -> boleh tanpa apiToken (dipakai halaman publik/QR)
+ */
+var API_ACTIONS = Object.freeze({
+  // --- Baca (read-only) ---
+  getMasterData:       { write: false, get: true,  public: false },
+  getDeliveries:       { write: false, get: true,  public: false },
+  getMonitoring:       { write: false, get: true,  public: false },
+  getUsersList:        { write: false, get: true,  public: false },
+  getRecipients:       { write: false, get: true,  public: true  },
+  getLogKedatangan:    { write: false, get: true,  public: false },
+  searchMaterials:     { write: false, get: true,  public: false },
+  searchLogKedatangan: { write: false, get: true,  public: false },
+  checkArrivalStatus:  { write: false, get: true,  public: true  },
+  checkDepartureStatus:{ write: false, get: true,  public: true  },
+  resolveShortLink:    { write: false, get: true,  public: true  },
+  login:               { write: false, get: true,  public: true  },
+
+  // --- Tulis (mutasi) ---
+  createKpm:               { write: true, get: false, public: false },
+  archiveKpm:              { write: true, get: false, public: false },
+  updateStatus:            { write: true, get: false, public: false },
+  adminUpdateStatus:       { write: true, get: false, public: false },
+  editLatestKpmItems:      { write: true, get: false, public: false },
+  saveUser:                { write: true, get: false, public: false },
+  toggleUserStatus:        { write: true, get: false, public: false },
+  stageArrival:            { write: true, get: false, public: false },
+  confirmArrivalReceipt:   { write: true, get: false, public: true  },
+  stageDeparture:          { write: true, get: false, public: false },
+  confirmDepartureSecurity:{ write: true, get: false, public: true  },
+  rejectDepartureSecurity: { write: true, get: false, public: true  },
+  cleanOrphanedAndTestRows:{ write: true, get: false, public: false },
+  setupMaterialDb:         { write: true, get: false, public: false },
+  setupLogKedatangan:      { write: true, get: false, public: false },
+  runSystemDiagnostics:    { write: false, get: false, public: false }
+});
+
+/** True bila action terdaftar. */
+function isKnownAction_(action) {
+  return Object.prototype.hasOwnProperty.call(API_ACTIONS, action);
+}
+
+/** True bila action memodifikasi data (wajib POST + lock). */
+function isWriteAction_(action) {
+  return isKnownAction_(action) && API_ACTIONS[action].write === true;
+}
+
+/** True bila action boleh dipanggil melalui HTTP GET. */
+function isGetAction_(action) {
+  return isKnownAction_(action) && API_ACTIONS[action].get === true;
+}
+
+/** True bila action boleh diakses tanpa apiToken. */
+function isPublicAction_(action) {
+  return isKnownAction_(action) && API_ACTIONS[action].public === true;
+}
+
+/** Daftar nama action untuk pesan error yang informatif. */
+function listActions_(predicate) {
+  var out = [];
+  for (var name in API_ACTIONS) {
+    if (!Object.prototype.hasOwnProperty.call(API_ACTIONS, name)) continue;
+    if (!predicate || predicate(API_ACTIONS[name])) out.push(name);
+  }
+  return out.sort().join(", ");
+}
+
+/**
+ * Dispatcher tunggal untuk GET dan POST.
+ * Menjaga agar perilaku kedua metode tetap identik dan tidak ada action
+ * yang terlupa ditangani di salah satu jalur.
+ *
+ * @param {string} action
+ * @param {Object} params
+ * @param {Object} authInfo hasil authenticateRequest()
+ * @return {*} data respons
+ */
+function dispatchApiAction_(action, params, authInfo) {
+  var isIT = Boolean(authInfo && authInfo.isIT);
+  var q = params.query || params.q || "";
+
+  switch (action) {
+    // --- Baca ---
+    case "getMasterData":         return getMasterData(isIT);
+    case "getDeliveries":         return getAvailableDeliveries(isIT);
+    case "getRecipients":         return getRecipientsList(isIT);
+    case "getUsersList":          return getUsersList(isIT);
+    case "getLogKedatangan":      return getLogKedatanganData(params);
+    case "searchMaterials":       return searchMaterialDatabase(q, parseInt(params.limit || "30", 10));
+    case "searchLogKedatangan":   return searchLogKedatanganData(q, parseInt(params.limit || "30", 10));
+    case "resolveShortLink":      return resolveShortLink(params, isIT);
+    case "login":                 return loginUser(params);
+    case "checkArrivalStatus":    return checkArrivalStatus(params, isIT);
+    case "checkDepartureStatus":  return checkDepartureStatus(params, isIT);
+    case "getMonitoring":
+      return getKpmMonitoringData(
+        params.includeArchived === "true",
+        params.bypassCache === "true" || params.refresh === "true",
+        isIT
+      );
+    case "runSystemDiagnostics":  return runSystemDiagnostics();
+
+    // --- Tulis ---
+    case "createKpm":               return validateAndCreateKpm(params);
+    case "archiveKpm":              return archiveKpm(params.nomorKPM);
+    case "updateStatus":            return validateAndUpdateStatus(params);
+    case "adminUpdateStatus":       return adminUpdateStatus(params);
+    case "editLatestKpmItems":      return editLatestKpmItems(params);
+    case "saveUser":                return saveUser(params);
+    case "toggleUserStatus":        return toggleUserStatus(params);
+    case "stageArrival":            return stageArrival(params);
+    case "confirmArrivalReceipt":   return confirmArrivalReceipt(params);
+    case "stageDeparture":          return stageDeparture(params);
+    case "confirmDepartureSecurity":return confirmDepartureSecurity(params);
+    case "rejectDepartureSecurity": return rejectDepartureSecurity(params);
+    case "cleanOrphanedAndTestRows":return cleanOrphanedRows();
+    case "setupMaterialDb":         return setupMaterialDatabaseImportRange();
+    case "setupLogKedatangan":      return setupLogKedatanganImportRange();
+  }
+
+  throw {
+    code: "INVALID_REQUEST",
+    message: "Perintah/action '" + action + "' tidak dikenali atau tidak memiliki handler."
+  };
+}
+
 /**
  * Handles all GET requests with API token authentication.
  * Returns unified { success, action, data, error } envelope.
@@ -15,67 +153,21 @@ function doGet(e) {
 
     var params = (e && e.parameter) ? e.parameter : {};
 
-    // Strict CSRF Defense: Mutation actions must never be triggered via GET
-    var MUTATION_ACTIONS = [
-      "createKpm", "archiveKpm", "updateStatus", "adminUpdateStatus",
-      "editLatestKpmItems", "saveUser", "toggleUserStatus",
-      "stageArrival", "confirmArrivalReceipt", "cleanOrphanedAndTestRows",
-      "stageDeparture", "confirmDepartureSecurity", "rejectDepartureSecurity",
-      "setupMaterialDb", "setupLogKedatangan"
-    ];
-    if (MUTATION_ACTIONS.indexOf(action) !== -1) {
-      throw { code: "METHOD_NOT_ALLOWED", message: "Aksi mutasi data '" + action + "' wajib menggunakan HTTP POST demi keamanan CSRF." };
-    }
-
-    var allowedGetActions = [
-      "getMasterData", "getDeliveries", "getMonitoring", "login",
-      "getUsersList", "getRecipients", "checkArrivalStatus",
-      "checkDepartureStatus", "resolveShortLink", "searchMaterials",
-      "getLogKedatangan", "searchLogKedatangan"
-    ];
-    if (allowedGetActions.indexOf(action) === -1) {
-      throw { code: "INVALID_REQUEST", message: "Perintah/action '" + action + "' tidak dikenali atau tidak diizinkan melalui GET." };
-    }
-
-    var authInfo = authenticateRequest(params, action);
-    var isIT = Boolean(authInfo && authInfo.isIT);
-
-    var responseData;
-
-    if (action === "getMasterData") {
-      responseData = getMasterData(isIT);
-    } else if (action === "searchMaterials") {
-      var q = params.query || params.q || "";
-      var limit = parseInt(params.limit || "30", 10);
-      responseData = searchMaterialDatabase(q, limit);
-    } else if (action === "getLogKedatangan") {
-      responseData = getLogKedatanganData(params);
-    } else if (action === "searchLogKedatangan") {
-      var qLog = params.query || params.q || "";
-      var limitLog = parseInt(params.limit || "30", 10);
-      responseData = searchLogKedatanganData(qLog, limitLog);
-    } else if (action === "resolveShortLink") {
-      responseData = resolveShortLink(params, isIT);
-    } else if (action === "getRecipients") {
-      responseData = getRecipientsList(isIT);
-    } else if (action === "getDeliveries") {
-      responseData = getAvailableDeliveries(isIT);
-    } else if (action === "getMonitoring") {
-      var includeArchived = (params.includeArchived === "true");
-      var bypassCache = (params.bypassCache === "true" || params.refresh === "true");
-      responseData = getKpmMonitoringData(includeArchived, bypassCache, isIT);
-    } else if (action === "login") {
-      responseData = loginUser(params);
-    } else if (action === "getUsersList") {
-      responseData = getUsersList(isIT);
-    } else if (action === "checkArrivalStatus") {
-      responseData = checkArrivalStatus(params, isIT);
-    } else if (action === "checkDepartureStatus") {
-      responseData = checkDepartureStatus(params, isIT);
-    } else {
+    if (!isKnownAction_(action)) {
       throw { code: "INVALID_REQUEST", message: "Perintah/action '" + action + "' tidak dikenali." };
     }
 
+    // Strict CSRF Defense: mutation actions must never be triggered via GET
+    if (isWriteAction_(action)) {
+      throw { code: "METHOD_NOT_ALLOWED", message: "Aksi mutasi data '" + action + "' wajib menggunakan HTTP POST demi keamanan CSRF." };
+    }
+
+    if (!isGetAction_(action)) {
+      throw { code: "INVALID_REQUEST", message: "Perintah/action '" + action + "' tidak diizinkan melalui GET. Gunakan POST." };
+    }
+
+    var authInfo = authenticateRequest(params, action);
+    var responseData = dispatchApiAction_(action, params, authInfo);
     return jsonOutput(createSuccessResponse(action, responseData));
   } catch (error) {
     var code = (error && error.code) ? error.code : "SERVER_ERROR";
@@ -125,15 +217,7 @@ function doPost(e) {
     else action = "unknown";
   }
 
-  // Actions that write to spreadsheet or modify state require ScriptLock
-  var WRITE_ACTIONS = [
-    "createKpm", "archiveKpm", "updateStatus", "adminUpdateStatus",
-    "editLatestKpmItems", "saveUser", "toggleUserStatus",
-    "stageArrival", "confirmArrivalReceipt", "cleanOrphanedAndTestRows",
-    "stageDeparture", "confirmDepartureSecurity", "rejectDepartureSecurity",
-    "setupMaterialDb", "setupLogKedatangan"
-  ];
-  var needsLock = WRITE_ACTIONS.indexOf(action) !== -1;
+  var needsLock = isWriteAction_(action);
 
   var lock = null;
   var lockAcquired = false;
@@ -141,8 +225,8 @@ function doPost(e) {
     if (typeof verifyAppSignature !== 'function' || !verifyAppSignature()) {
       throw { code: "SYSTEM_INTEGRITY_VIOLATION", message: "Akses ditolak: Integritas hak cipta dan modul sistem telah dimodifikasi secara tidak sah." };
     }
-    var allowedPostActions = ["createKpm", "archiveKpm", "updateStatus", "adminUpdateStatus", "editLatestKpmItems", "getMasterData", "getDeliveries", "getMonitoring", "login", "getUsersList", "saveUser", "toggleUserStatus", "runSystemDiagnostics", "stageArrival", "confirmArrivalReceipt", "getRecipients", "checkArrivalStatus", "resolveShortLink", "cleanOrphanedAndTestRows", "stageDeparture", "confirmDepartureSecurity", "rejectDepartureSecurity", "checkDepartureStatus", "searchMaterials", "setupMaterialDb", "setupLogKedatangan", "getLogKedatangan", "searchLogKedatangan"];
-    if (allowedPostActions.indexOf(action) === -1) {
+
+    if (!isKnownAction_(action)) {
       throw { code: "INVALID_REQUEST", message: "Perintah/action '" + action + "' tidak dikenali." };
     }
 
@@ -156,76 +240,7 @@ function doPost(e) {
     }
 
     var authInfo = authenticateRequest(params, action);
-    var isIT = Boolean(authInfo && authInfo.isIT);
-
-    var resultData;
-
-    if (action === "createKpm") {
-      resultData = validateAndCreateKpm(params);
-    } else if (action === "archiveKpm") {
-      resultData = archiveKpm(params.nomorKPM);
-    } else if (action === "updateStatus") {
-      resultData = validateAndUpdateStatus(params);
-    } else if (action === "stageArrival") {
-      resultData = stageArrival(params);
-    } else if (action === "confirmArrivalReceipt") {
-      resultData = confirmArrivalReceipt(params);
-    } else if (action === "resolveShortLink") {
-      resultData = resolveShortLink(params, isIT);
-    } else if (action === "adminUpdateStatus") {
-      resultData = adminUpdateStatus(params);
-    } else if (action === "editLatestKpmItems") {
-      resultData = editLatestKpmItems(params);
-    } else if (action === "getMasterData") {
-      resultData = getMasterData(isIT);
-    } else if (action === "searchMaterials") {
-      var q = params.query || params.q || "";
-      var limit = parseInt(params.limit || "30", 10);
-      resultData = searchMaterialDatabase(q, limit);
-    } else if (action === "setupMaterialDb") {
-      resultData = setupMaterialDatabaseImportRange();
-    } else if (action === "setupLogKedatangan") {
-      resultData = setupLogKedatanganImportRange();
-    } else if (action === "getLogKedatangan") {
-      resultData = getLogKedatanganData(params);
-    } else if (action === "searchLogKedatangan") {
-      var qLogPost = params.query || params.q || "";
-      var limitLogPost = parseInt(params.limit || "30", 10);
-      resultData = searchLogKedatanganData(qLogPost, limitLogPost);
-    } else if (action === "getRecipients") {
-      resultData = getRecipientsList(isIT);
-    } else if (action === "getDeliveries") {
-      resultData = getAvailableDeliveries(isIT);
-    } else if (action === "getMonitoring") {
-      var includeArchived = (params.includeArchived === "true");
-      var bypassCache = (params.bypassCache === "true" || params.refresh === "true");
-      resultData = getKpmMonitoringData(includeArchived, bypassCache, isIT);
-    } else if (action === "login") {
-      resultData = loginUser(params);
-    } else if (action === "getUsersList") {
-      resultData = getUsersList(isIT);
-    } else if (action === "cleanOrphanedAndTestRows") {
-      resultData = cleanOrphanedRows();
-    } else if (action === "saveUser") {
-      resultData = saveUser(params);
-    } else if (action === "toggleUserStatus") {
-      resultData = toggleUserStatus(params);
-    } else if (action === "runSystemDiagnostics") {
-      resultData = runSystemDiagnostics();
-    } else if (action === "checkArrivalStatus") {
-      resultData = checkArrivalStatus(params, isIT);
-    } else if (action === "stageDeparture") {
-      resultData = stageDeparture(params);
-    } else if (action === "confirmDepartureSecurity") {
-      resultData = confirmDepartureSecurity(params);
-    } else if (action === "rejectDepartureSecurity") {
-      resultData = rejectDepartureSecurity(params);
-    } else if (action === "checkDepartureStatus") {
-      resultData = checkDepartureStatus(params, isIT);
-    } else {
-      throw { code: "INVALID_REQUEST", message: "Perintah/action '" + action + "' tidak dikenali." };
-    }
-
+    var resultData = dispatchApiAction_(action, params, authInfo);
     return jsonOutput(createSuccessResponse(action, resultData));
   } catch (error) {
     var code = (error && error.code) ? error.code : "SERVER_ERROR";

@@ -6,12 +6,14 @@ on:
       - main
       - Beta
       - Alpha
+      - beta0
       - 'Apps(personel)'
   pull_request:
     branches:
       - main
       - Beta
       - Alpha
+      - beta0
       - 'Apps(personel)'
 
 jobs:
@@ -35,9 +37,19 @@ jobs:
       - name: 🛡️ Verify Cryptographic Integrity Seal
         run: node scripts/seal_integrity.mjs
 
+      - name: 🔎 Syntax Check GAS & Dialog Scripts
+        run: npm run check:gas
+
+      - name: 🧪 Test GAS (search bar + router + kpm monitor)
+        run: npm run test
+
       - name: 📦 Install Frontend Dependencies
         working-directory: ./apps/web
         run: npm ci
+
+      - name: 🧪 Test Frontend Unit Tests
+        working-directory: ./apps/web
+        run: npm test
 
       - name: ⚡ Test Frontend Production Build
         working-directory: ./apps/web
