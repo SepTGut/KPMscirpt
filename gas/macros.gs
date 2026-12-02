@@ -61,3 +61,18 @@ function macroGoToNextEmptyRow() {
   }
 }
 
+/**
+ * Macro Shortcut: Buka Search Bar (Pencarian Cepat)
+ * Default binding: Ctrl + Alt + Shift + 5 (Mac: Cmd + Option + Shift + 5)
+ *
+ * Kata kunci dibaca dari sel merge J4:L5 pada sheet aktif, lalu pop-up
+ * menampilkan daftar baris paling mirip (terdekat -> terjauh).
+ */
+function macroOpenSearchBar() {
+  if (typeof openSearchBar === 'function') {
+    openSearchBar();
+  } else {
+    SpreadsheetApp.getUi().alert("Fungsi openSearchBar() tidak ditemukan.");
+  }
+}
+

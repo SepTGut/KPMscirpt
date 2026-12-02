@@ -67,6 +67,8 @@ function onOpen() {
     .addItem('ℹ️ Tentang Sistem & Developer', 'openAboutDialog');
 
   ui.createMenu('⚡ Menu KPM')
+    .addItem('🔎 Pencarian Cepat (Search Bar)', 'openSearchBar')
+    .addSeparator()
     .addItem('🖨️ Cetak Dokumen KPM', 'printKpmM')
     .addItem('📄 Cetak Lembar KPM Kosong (Blank Sheet)', 'printKpmBlank')
     .addItem('📇 Cetak Kartu QR Pengguna (ID Card)', 'openPrintUserQrDialog')
