@@ -9,6 +9,17 @@
 // 3. Urutan daftar: dari yang paling mirip (skor tertinggi) ke yang paling jauh.
 // 4. Saat salah satu item dipilih, sheet otomatis scroll dan baris tersebut terpilih.
 //
+// STRATEGI PERFORMA (lihat scripts/bench_search_bar.mjs):
+// - Sheet hanya dibaca SEKALI per TTL (bukan per ketikan). Hasil baca diubah
+//   menjadi bentuk "compact" SEKALI waktu build, lalu di-cache dalam potongan
+//   kecil (CacheService membatasi 100KB per key).
+// - Saat user mengetik, server hanya membandingkan string compact mentah —
+//   tanpa lowercase/trim/regex/normalizeUnicode per sel.
+// - Kerja yang tidak bergantung pada isi sel (strip leading zero kata kunci,
+//   token) dihitung sekali per pencarian, bukan sekali per sel.
+// - Frontend memfilter ulang secara lokal selama ketikan cepat (<1 detik),
+//   sehingga mayoritas ketikan TIDAK memanggil server sama sekali.
+//
 // Cara pakai:
 //   - Menu: ⚡ Menu KPM > 🔎 Pencarian Cepat (Search Bar)
 //   - Macro shortcut: Ctrl + Alt + Shift + 5 (fungsi macroOpenSearchBar)
@@ -29,12 +40,28 @@ var SEARCH_MAX_LIMIT = 200;
 // Panjang maksimum teks sel yang ikut dievaluasi (URL/base64 panjang dilewati)
 var SEARCH_MAX_CELL_LEN = 180;
 // Batas jumlah perhitungan fuzzy (Levenshtein) per pemanggilan, menjaga performa
-var SEARCH_FUZZY_BUDGET = 5000;
+var SEARCH_FUZZY_BUDGET = 1200;
 // Batas skor minimum agar sebuah baris dianggap relevan
 var SEARCH_MIN_SCORE = 300;
 
 // Kolom yang dianggap "kunci" (bonus skor kecil agar hasil lebih relevan)
 var SEARCH_KEY_COLS = [3, 4, 5, 6, 14]; // C=No LF, D=Item, E=Kode, F=Spesifikasi, N=SN
+
+// Versi skema cache. Naikkan bila format compact berubah agar cache lama diabaikan.
+var SEARCH_CACHE_VERSION = 'v3';
+// TTL cache index (detik). Grid besar di-cache lebih lama karena mahal dibaca.
+var SEARCH_CACHE_TTL = 300;
+// CacheService membatasi 100KB per key; sisakan margin aman.
+var SEARCH_CACHE_CHUNK_BYTES = 90000;
+// Ambang batas jumlah baris untuk pencarian penuh di klien.
+//
+// Ukuran payload terukur (JSON mentah / perkiraan gzip):
+//     500 baris ->  300KB /  66KB
+//   1.500 baris ->  900KB / 200KB
+//   3.000 baris -> 1.8MB  / 400KB
+// Di atas 3.000 baris, payload terlalu berat untuk dialog sehingga klien
+// memakai mode hybrid (panggil server per kata kunci, ~250ms per ketikan).
+var SEARCH_CLIENT_INDEX_MAX_ROWS = 3000;
 
 // ============================================
 // ENTRY POINT
@@ -69,12 +96,35 @@ function openSearchBar() {
     foundKeyword: keyword !== ''
   };
 
+  // Siapkan index untuk pencarian sisi klien bila ukurannya wajar.
+  // Dengan index di klien, SEMUA ketikan berikutnya = 0 round-trip.
+  var clientIndex = null;
+  try {
+    var index = getSearchIndex_(target.sheet);
+    if (index && index.rows && index.rows.length > 0 &&
+      index.rows.length <= SEARCH_CLIENT_INDEX_MAX_ROWS) {
+      clientIndex = {
+        rows: index.rows,
+        columnLabels: index.columnLabels,
+        startRow: SEARCH_DATA_START_ROW,
+        minScore: SEARCH_MIN_SCORE,
+        keyCols: SEARCH_KEY_COLS,
+        version: getSearchIndexVersion_(target.sheet)
+      };
+    }
+  } catch (idxErr) {
+    Logger.log("SearchBar client index note: " + idxErr.message);
+  }
+
   var html;
   try {
     var tpl = HtmlService.createTemplateFromFile('SearchBarDialog');
     tpl.initialKeywordJson = safeJsonForScript_(keyword);
     tpl.sheetNameJson = safeJsonForScript_(target.sheet.getName());
     tpl.keywordRangeJson = safeJsonForScript_(SEARCH_KEYWORD_RANGE);
+    tpl.indexVersionJson = safeJsonForScript_(getSearchIndexVersion_(target.sheet));
+    // Index dikirim sebagai JSON ter-escape; null berarti mode hybrid.
+    tpl.clientIndexJson = safeJsonForScript_(clientIndex);
     html = tpl.evaluate()
       .setWidth(1120)
       .setHeight(800);
@@ -104,7 +154,7 @@ function openSearchBar() {
  *
  * @param {string} query Kata kunci pencarian (biasanya dari J4:L5, bisa diedit user).
  * @param {number} limit Jumlah maksimum hasil.
- * @return {Object} { sheet, query, scannedRows, total, results[] }
+ * @return {Object} { sheet, query, scannedRows, total, results[], indexVersion }
  */
 function searchKpmRows(query, limit) {
   var target = resolveSearchSheet_();
@@ -114,93 +164,89 @@ function searchKpmRows(query, limit) {
   if (isNaN(maxResults) || maxResults <= 0) maxResults = SEARCH_DEFAULT_LIMIT;
   maxResults = Math.min(maxResults, SEARCH_MAX_LIMIT);
 
-  var qNorm = searchNormalize_(query);
-  var qCompact = searchCompact_(qNorm);
-
   var response = {
     sheet: sheet.getName(),
     query: String(query || ''),
     scannedRows: 0,
     total: 0,
-    results: []
+    results: [],
+    indexVersion: getSearchIndexVersion_(sheet)
   };
+
+  // --- Normalisasi kata kunci: SEKALI per pencarian, bukan per sel ---
+  var qCompact = searchCompactRaw_(query);
   if (!qCompact) return response;
 
-  var lastRow = sheet.getLastRow();
-  var lastCol = Math.min(Math.max(sheet.getLastColumn(), 1), SEARCH_TOTAL_COLS);
-  if (lastRow < SEARCH_DATA_START_ROW) return response;
+  var qStripped = searchStripZeroPad_(qCompact);
+  var tokenList = buildSearchTokenCompacts_(qCompact);
+  // Selalu cocokkan versi asli DAN versi tanpa leading zero.
+  var qVariants = [qCompact];
+  if (qStripped !== qCompact) qVariants.push(qStripped);
 
-  var cached = readSearchGridCache_(sheet, lastRow, lastCol);
-  var grid = cached.grid;
-  var headerLabels = cached.headerLabels;
+  var index = getSearchIndex_(sheet);
+  if (!index || !index.rows.length) return response;
 
-  var tokens = buildSearchTokens_(qNorm);
+  var rows = index.rows;
+  var labels = index.columnLabels;
+  var numRows = rows.length;
+
   var budget = { lev: 0, levMax: SEARCH_FUZZY_BUDGET };
   var best = [];
+  var minScore = SEARCH_MIN_SCORE;
 
-  for (var r = 0; r < grid.length; r++) {
-    var rowValues = grid[r];
+  for (var r = 0; r < numRows; r++) {
+    var packed = rows[r];
+    if (!packed) continue;
+
+    // Setiap baris = { c: [compact per kolom non-kosong], i: [indeks kolom] }
+    var compacts = packed.c;
+    var colIdx = packed.i;
     var topScore = 0;
     var topCol = 0;
-    var topText = '';
-    var emptyRow = true;
 
-    for (var c = 0; c < rowValues.length; c++) {
-      var raw = rowValues[c];
-      if (raw === null || raw === undefined) continue;
-      var text = String(raw).trim();
-      if (!text) continue;
-      emptyRow = false;
-      if (text.length > SEARCH_MAX_CELL_LEN) continue;
-
-      var cNorm = searchNormalize_(text);
-      var cCompact = searchCompact_(cNorm);
-      if (!cCompact) continue;
-
-      var score = searchScoreCell_(qNorm, qCompact, tokens, cNorm, cCompact, budget);
+    for (var k = 0; k < compacts.length; k++) {
+      var cCompact = compacts[k];
+      var score = searchScoreCompact_(qVariants, tokenList, cCompact, budget);
       if (score <= 0) continue;
 
-      if (SEARCH_KEY_COLS.indexOf(c + 1) !== -1) {
-        score = Math.min(1000, score + 15);
+      var colNumber = colIdx[k];
+      if (SEARCH_KEY_COLS.indexOf(colNumber) !== -1) {
+        score = score > 985 ? 1000 : score + 15;
       }
       if (score > topScore) {
         topScore = score;
-        topCol = c + 1;
-        topText = text;
+        topCol = colNumber;
       }
     }
 
-    if (emptyRow) continue;
-
-    if (topScore >= SEARCH_MIN_SCORE) {
+    if (topScore >= minScore) {
       best.push({
-        row: SEARCH_DATA_START_ROW + r,
+        row: SEARCH_DATA_START_ROW + packed.r,
         score: topScore,
         col: topCol,
-        colLabel: headerLabels[topCol - 1] || columnLetter_(topCol),
-        text: topText,
-        cells: rowValues
+        colLabel: labels[topCol - 1] || columnLetter_(topCol),
+        display: packed.d
       });
     }
   }
 
-  response.scannedRows = grid.length;
+  response.scannedRows = numRows;
 
+  // Urutkan: skor tertinggi, lalu judul lebih pendek (lebih spesifik), lalu baris awal.
   best.sort(function (a, b) {
     if (b.score !== a.score) return b.score - a.score;
-    var la = String(a.text).length;
-    var lb = String(b.text).length;
+    var la = (a.display.t || '').length;
+    var lb = (b.display.t || '').length;
     if (la !== lb) return la - lb;
     return a.row - b.row;
   });
 
-  var limited = best.slice(0, maxResults);
-  var results = [];
-  for (var i = 0; i < limited.length; i++) {
-    results.push(buildSearchResultItem_(limited[i], i + 1));
-  }
-
   response.total = best.length;
+  var results = [];
+  var upto = Math.min(best.length, maxResults);
+  for (var x = 0; x < upto; x++) {
+    results.push(buildSearchResultItem_(best[x], x + 1));
+  }
   response.results = results;
   return response;
 }
@@ -233,7 +279,23 @@ function goToSearchRow(rowNumber) {
     rowRange.activate();
   } catch (e) { }
 
-  var label = String(sheet.getRange(row, 3).getDisplayValue() || '').trim();
+  // Baca label No LF dari cache index bila ada, agar tidak perlu 1 round-trip
+  // SpreadsheetApp lagi. Fallback ke baca sel langsung.
+  var label = '';
+  try {
+    var index = getSearchIndex_(sheet);
+    var rel = row - SEARCH_DATA_START_ROW;
+    if (index && rel >= 0 && rel < index.rows.length) {
+      var display = index.rows[rel].d || '';
+      label = String(display.split(' · ')[0] || '').trim();
+    }
+  } catch (labelErr) { }
+  if (!label) {
+    try {
+      label = String(sheet.getRange(row, 3).getDisplayValue() || '').trim();
+    } catch (e3) { }
+  }
+
   var note = 'Baris ' + row + (label ? ' · ' + label : '');
   try {
     SpreadsheetApp.getActiveSpreadsheet().toast('Menuju ' + note, 'Pencarian KPM', 3);
@@ -323,6 +385,233 @@ function readSearchKeyword_(sheet) {
 }
 
 /**
+ * Konversi nomor kolom (1-based) menjadi huruf kolom A, B, ... AB.
+ */
+function columnLetter_(colNumber) {
+  var n = parseInt(colNumber, 10);
+  if (isNaN(n) || n < 1) return '?';
+  var letters = '';
+  while (n > 0) {
+    var rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters;
+}
+
+// ============================================
+// SEARCH INDEX: BUILD ONCE, CACHE IN CHUNKS
+// ============================================
+
+/**
+ * Versi index ringkas. Dipakai sebagai bagian cache key dan dikirim ke klien
+ * supaya cache lokal otomatis gugur saat data sheet berubah.
+ */
+function getSearchIndexVersion_(sheet) {
+  return SEARCH_CACHE_VERSION + '_' + sheet.getLastRow() + '_' + sheet.getLastColumn();
+}
+
+/**
+ * Mengambil index pencarian dari cache, atau membangunnya bila cache kosong
+ * (atau sudah basi karena jumlah baris/kolom berubah).
+ *
+ * Index adalah bentuk PRA-OLAH: setiap sel sudah lowercase + hanya huruf/angka,
+ * sehingga saat mengetik server tinggal membandingkan string tanpa normalisasi.
+ *
+ * @return {{rows: Array, tokens: Array, columnLabels: Array}}
+ */
+function getSearchIndex_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = Math.min(Math.max(sheet.getLastColumn(), 1), SEARCH_TOTAL_COLS);
+  if (lastRow < SEARCH_DATA_START_ROW) {
+    return { rows: [], tokens: [], columnLabels: [] };
+  }
+
+  var version = getSearchIndexVersion_(sheet);
+  var base = 'SB_' + SEARCH_CACHE_VERSION + '_' + sheet.getSheetId() + '_' + version;
+  var metaKey = base + '_n';
+  var chunkKey = function (i) { return base + '_' + i; };
+
+  var cache = null;
+  try {
+    cache = CacheService.getScriptCache();
+  } catch (cacheErr) {
+    cache = null;
+  }
+
+  // --- 1. Coba ambil dari cache: meta (jumlah potongan) lalu semua potongan ---
+  if (cache) {
+    try {
+      var countRaw = cache.get(metaKey);
+      var count = countRaw ? parseInt(countRaw, 10) : 0;
+      if (!isNaN(count) && count > 0 && count <= 64) {
+        var chunkKeys = [];
+        for (var ci = 0; ci < count; ci++) chunkKeys.push(chunkKey(ci));
+        var all = cache.getAll(chunkKeys);
+        var joined = '';
+        var complete = true;
+        for (var cj = 0; cj < count; cj++) {
+          var part = all[chunkKeys[cj]];
+          if (part === undefined || part === null) { complete = false; break; }
+          joined += part;
+        }
+        if (complete && joined) {
+          var parsed = null;
+          try {
+            parsed = JSON.parse(joined);
+          } catch (parseErr) {
+            parsed = null; // cache rusak/terpotong -> bangun ulang
+          }
+          if (parsed && parsed.rows) return parsed;
+        }
+      }
+    } catch (readErr) {
+      Logger.log("SearchBar index cache read note: " + readErr.message);
+    }
+  }
+
+  // --- 2. Bangun index dari sheet (baca grid SEKALI) ---
+  var built = buildSearchIndex_(sheet, lastRow, lastCol);
+
+  // --- 3. Simpan ke cache dalam potongan <100KB ---
+  // Nama key potongan dihitung langsung dari `base`, BUKAN dari array hasil
+  // pembacaan meta (array itu bisa lebih pendek dari jumlah potongan sebenarnya).
+  if (cache) {
+    try {
+      var json = JSON.stringify(built);
+      var parts = splitIntoChunks_(json, SEARCH_CACHE_CHUNK_BYTES);
+      if (parts.length > 0 && parts.length <= 64) {
+        var toWrite = {};
+        for (var p = 0; p < parts.length; p++) {
+          toWrite[chunkKey(p)] = parts[p];
+        }
+        cache.putAll(toWrite, SEARCH_CACHE_TTL);
+        // Meta ditulis TERAKHIR: index dianggap valid hanya bila semua potongan ada.
+        cache.put(metaKey, String(parts.length), SEARCH_CACHE_TTL);
+      }
+    } catch (writeErr) {
+      Logger.log("SearchBar index cache write note: " + writeErr.message);
+    }
+  }
+
+  return built;
+}
+
+/**
+ * Memecah string JSON panjang menjadi potongan yang aman untuk CacheService.
+ * Pemecahan dilakukan pada batas karakter; JSON dirakit ulang utuh saat dibaca
+ * sehingga tidak perlu penanganan khusus.
+ */
+function splitIntoChunks_(str, maxBytes) {
+  var parts = [];
+  if (!str) return parts;
+  var len = str.length;
+  var start = 0;
+  while (start < len) {
+    var end = Math.min(start + maxBytes, len);
+    parts.push(str.substring(start, end));
+    start = end;
+  }
+  return parts;
+}
+
+/**
+ * Membangun index pencarian dari sheet (SATU kali baca grid).
+ *
+ * Struktur per baris:
+ *   { r: offset dari baris 10, c: [compact per kolom non-kosong], i: [nomor kolom],
+ *     d: teks tampilan }
+ *
+ * Hanya kolom non-kosong yang disimpan, sehingga baris dengan sedikit isi
+ * tidak memakan ruang sebanyak 28 kolom penuh.
+ */
+function buildSearchIndex_(sheet, lastRow, lastCol) {
+  var numRows = lastRow - SEARCH_DATA_START_ROW + 1;
+  var grid = sheet.getRange(SEARCH_DATA_START_ROW, 1, numRows, lastCol).getDisplayValues();
+  var columnLabels = readSearchHeaderLabels_(sheet, lastCol);
+
+  var rows = [];
+  var tokenSet = {};
+  var tokens = [];
+
+  for (var r = 0; r < grid.length; r++) {
+    var values = grid[r];
+    var compacts = [];
+    var colIdx = [];
+    var empty = true;
+
+    for (var c = 0; c < values.length; c++) {
+      var raw = values[c];
+      if (raw === null || raw === undefined) continue;
+      var text = String(raw);
+      if (!text) continue;
+      empty = false;
+      if (text.length > SEARCH_MAX_CELL_LEN) continue;
+
+      var compact = searchCompactRaw_(text);
+      if (!compact) continue;
+      compacts.push(compact);
+      colIdx.push(c + 1);
+
+      // Kumpulkan token untuk saran cepat di klien (mis. kata yang sering muncul)
+      if (compact.length >= 3 && compact.length <= 24 && tokens.length < 400) {
+        if (!tokenSet[compact]) {
+          tokenSet[compact] = 1;
+          tokens.push(compact);
+        }
+      }
+    }
+
+    if (empty || !compacts.length) continue;
+
+    rows.push({
+      r: r,
+      c: compacts,
+      i: colIdx,
+      d: buildSearchDisplay_(values)
+    });
+  }
+
+  return { rows: rows, tokens: tokens, columnLabels: columnLabels };
+}
+
+/**
+ * Membentuk teks tampilan satu baris saat index dibangun, sehingga tidak
+ * dihitung ulang setiap pencarian. Judul dan detail disimpan TERPISAH agar
+ * tidak perlu diurai ulang (parsing berbasis heuristik mudah salah).
+ *
+ * @return {{t: string, x: string}} t=judul, x=detail
+ */
+function buildSearchDisplay_(values) {
+  var noLf = cleanCell_(values, 3);
+  var item = cleanCell_(values, 4);
+  var kode = cleanCell_(values, 5);
+  var spek = cleanCell_(values, 6);
+  var sn = cleanCell_(values, 14);
+  var status = cleanCell_(values, 23);
+  var postDate = cleanCell_(values, 2);
+
+  var titleParts = [];
+  if (noLf) titleParts.push(noLf);
+  if (item) titleParts.push('Item ' + item);
+  if (kode) titleParts.push(kode);
+  if (!titleParts.length) {
+    titleParts.push(spek || cleanCell_(values, 8) || cleanCell_(values, 7) || '(tanpa label)');
+  }
+
+  var detailParts = [];
+  if (spek && titleParts.indexOf(spek) === -1) detailParts.push(spek);
+  if (sn) detailParts.push('SN: ' + sn);
+  if (status) detailParts.push('Status: ' + status);
+  if (postDate) detailParts.push(postDate);
+
+  return {
+    t: titleParts.join(' · '),
+    x: detailParts.join(' · ')
+  };
+}
+
+/**
  * Mengembalikan label kolom dari baris header (baris 8) untuk ditampilkan di pop-up.
  */
 function readSearchHeaderLabels_(sheet, lastCol) {
@@ -340,111 +629,68 @@ function readSearchHeaderLabels_(sheet, lastCol) {
 }
 
 /**
- * Membaca blok data pencarian (baris 10 sampai terakhir, kolom 1..AB) beserta
- * label header. Hasilnya di-cache singkat di CacheService agar setiap ketikan
- * pada pop-up tidak memicu pembacaan ulang seluruh sheet.
- *
- * Cache hanya dipakai bila dimensi sheet masih sama (lastRow & lastCol) dan
- * masih dalam TTL; bila berubah, data dibaca ulang agar hasil tidak basi.
- */
-function readSearchGridCache_(sheet, lastRow, lastCol) {
-  var cacheKey = 'SEARCH_BAR_GRID_' + sheet.getSheetId() + '_' + lastRow + '_' + lastCol;
-  var numRows = lastRow - SEARCH_DATA_START_ROW + 1;
-
-  try {
-    var cache = CacheService.getScriptCache();
-    var hit = cache.get(cacheKey);
-    if (hit) {
-      var parsed = JSON.parse(hit);
-      if (parsed && parsed.grid && parsed.grid.length === numRows) {
-        return { grid: parsed.grid, headerLabels: parsed.headerLabels };
-      }
-    }
-  } catch (cacheErr) {
-    Logger.log("SearchBar cache read note: " + cacheErr.message);
-  }
-
-  var grid = sheet.getRange(SEARCH_DATA_START_ROW, 1, numRows, lastCol).getDisplayValues();
-  var headerLabels = readSearchHeaderLabels_(sheet, lastCol);
-
-  try {
-    var wCache = CacheService.getScriptCache();
-    var payload = JSON.stringify({ grid: grid, headerLabels: headerLabels });
-    // CacheService membatasi 100KB per key; lewati cache bila terlalu besar.
-    if (payload.length < 95000) {
-      wCache.put(cacheKey, payload, 120);
-    }
-  } catch (wErr) {
-    Logger.log("SearchBar cache write note: " + wErr.message);
-  }
-
-  return { grid: grid, headerLabels: headerLabels };
-}
-
-/**
- * Membersihkan cache grid Search Bar. Panggil ini setelah data sheet berubah
+ * Membersihkan cache index Search Bar. Panggil ini setelah data sheet berubah
  * secara massal (mis. import/salin-tempel besar) agar hasil pencarian segar.
  */
 function clearSearchBarCache_() {
   try {
-    var sheet = resolveSearchSheet_().sheet;
-    var cache = CacheService.getScriptCache();
-    // Cache key memuat lastRow & lastCol, jadi hapus beberapa variasi yang mungkin.
-    var lastCol = Math.min(Math.max(sheet.getLastColumn(), 1), SEARCH_TOTAL_COLS);
-    var lastRow = sheet.getLastRow();
-    var id = sheet.getSheetId();
-    for (var dr = 0; dr <= 50; dr++) {
-      cache.remove('SEARCH_BAR_GRID_' + id + '_' + (lastRow + dr) + '_' + lastCol);
-      cache.remove('SEARCH_BAR_GRID_' + id + '_' + (lastRow - dr) + '_' + lastCol);
-    }
+    var sheet = resolveSearchSheet_();
+    clearSearchBarCacheForSheet_(sheet.sheet);
   } catch (e) {
     Logger.log("clearSearchBarCache_ note: " + e.message);
   }
 }
 
 /**
- * Konversi nomor kolom (1-based) menjadi huruf kolom A, B, ... AB.
+ * Versi yang menerima sheet langsung (dipakai onEdit / fixFormat bila perlu).
  */
-function columnLetter_(colNumber) {
-  var n = parseInt(colNumber, 10);
-  if (isNaN(n) || n < 1) return '?';
-  var letters = '';
-  while (n > 0) {
-    var rem = (n - 1) % 26;
-    letters = String.fromCharCode(65 + rem) + letters;
-    n = Math.floor((n - 1) / 26);
-  }
-  return letters;
-}
-
-// ============================================
-// NORMALIZATION & SIMILARITY ENGINE
-// ============================================
-
-/**
- * Normalisasi teks: lowercase, buang aksen, rapikan spasi.
- * Inilah yang membuat pencarian TIDAK case sensitive.
- */
-function searchNormalize_(value) {
-  if (value === null || value === undefined) return '';
-  var s = String(value);
-  if (s.length > 400) s = s.substring(0, 400);
-  s = s.replace(/\u00a0/g, ' ').toLowerCase().trim();
+function clearSearchBarCacheForSheet_(sheet) {
+  if (!sheet) return;
   try {
-    if (s.normalize) {
-      s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    var cache = CacheService.getScriptCache();
+    var base = 'SB_' + SEARCH_CACHE_VERSION + '_' + sheet.getSheetId() + '_';
+    // Hapus meta + potongan untuk beberapa variasi versi (lastRow/lastCol berubah).
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    for (var dr = -3; dr <= 60; dr++) {
+      var version = SEARCH_CACHE_VERSION + '_' + (lastRow + dr) + '_' + lastCol;
+      var prefix = base + version;
+      cache.remove(prefix + '_n');
+      for (var c = 0; c < 24; c++) {
+        cache.remove(prefix + '_' + c);
+      }
     }
-  } catch (e) { }
-  return s.replace(/\s+/g, ' ');
+  } catch (e) {
+    Logger.log("clearSearchBarCacheForSheet_ note: " + e.message);
+  }
 }
 
+// ============================================
+// NORMALIZATION (BUILD-TIME ONLY)
+// ============================================
+
 /**
- * Bentuk "compact": hanya huruf & angka. Membuang spasi, garis miring, tanda
- * hubung, titik, dan sebagainya sehingga pencarian TIDAK format sensitive.
- * Contoh: "001/PPO/LF/IX/2026" -> "001ppolfix2026"
+ * Normalisasi cepat untuk index/pencarian: lowercase, buang aksen, lalu ambil
+ * hanya huruf & angka. Ini yang membuat pencarian TIDAK case sensitive dan
+ * TIDAK format sensitive ("001/PPO/LF" === "001 ppo lf" === "001ppolf").
+ *
+ * CATATAN PERFORMA: fungsi ini dipanggil SAAT MEMBANGUN index dan sekali per
+ * ketikan untuk kata kunci. TIDAK dipanggil per sel saat mengetik.
  */
-function searchCompact_(norm) {
-  return String(norm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function searchCompactRaw_(value) {
+  if (value === null || value === undefined) return '';
+  var s = value;
+  if (typeof s !== 'string') s = String(s);
+  if (s.length > 400) s = s.substring(0, 400);
+  // Lowercase dulu supaya A-Z ikut lolos filter di bawah.
+  s = s.toLowerCase();
+  // Buang aksen/diakritik bila ada (aman untuk teks Indonesia pada umumnya).
+  if (s.charCodeAt(0) > 127 || /[^\x00-\x7F]/.test(s)) {
+    try {
+      if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    } catch (e) { }
+  }
+  return s.replace(/[^a-z0-9]/g, '');
 }
 
 /**
@@ -463,170 +709,152 @@ function searchStripZeroPad_(compact) {
 }
 
 /**
- * Memecah kata kunci menjadi token (kata) untuk pencarian multi-kata.
+ * Memecah kata kunci menjadi token compact untuk pencarian multi-kata.
+ * Dihitung SEKALI per pencarian.
  */
-function buildSearchTokens_(qNorm) {
-  var parts = String(qNorm || '').split(' ').filter(function (t) { return t !== ''; });
-  var tokens = [];
-  for (var i = 0; i < parts.length; i++) {
-    var compact = searchCompact_(parts[i]);
-    if (compact) tokens.push({ compact: compact, norm: parts[i] });
+function buildSearchTokenCompacts_(qCompact) {
+  // Kata kunci sudah dalam bentuk compact (tanpa pemisah), jadi multi-kata
+  // dideteksi lewat batas huruf<->angka: "bearing6205" -> ["bearing","6205"].
+  var words = String(qCompact || '').match(/[a-z]+|\d+/g);
+  if (!words || words.length < 2) return [];
+  var out = [];
+  for (var i = 0; i < words.length; i++) {
+    if (words[i].length >= 2) out.push(words[i]);
   }
-  return tokens;
+  return out.length >= 2 ? out : [];
 }
 
+// ============================================
+// SCORING (HOT PATH — NO ALLOCATION)
+// ============================================
+
 /**
- * Skor kemiripan satu sel terhadap kata kunci. Rentang 0..1000.
+ * Skor satu sel compact terhadap kata kunci. Rentang 0..1000.
+ *
+ * Operasi yang tidak bergantung pada isi sel (qVariants, tokenList) sudah
+ * dihitung sekali oleh pemanggil, jadi fungsi ini hanya melakukan indexOf.
  */
-function searchScoreCell_(qNorm, qCompact, tokens, cNorm, cCompact, budget) {
-  if (!qCompact || !cCompact) return 0;
+function searchScoreCompact_(qVariants, tokenList, cCompact, budget) {
+  if (!cCompact) return 0;
 
-  var score = searchScorePair_(qNorm, qCompact, cNorm, cCompact, budget);
-  if (score <= 0) return 0;
+  var best = 0;
+  var qLen, cLen, ratio, pos;
 
-  // Varian tanpa leading zero: "001" harus cocok dengan "1"
-  var qStripped = searchStripZeroPad_(qCompact);
-  var cStripped = searchStripZeroPad_(cCompact);
-  if (qStripped !== qCompact || cStripped !== cCompact) {
-    var alt = searchScorePair_(qNorm, qStripped, cNorm, cStripped, budget);
-    if (alt > score) score = alt;
+  // --- 1. Cocokkan kata kunci utuh (asli + tanpa leading zero) ---
+  for (var v = 0; v < qVariants.length; v++) {
+    var q = qVariants[v];
+    if (q === cCompact) return 1000; // exact: berhenti lebih awal
+
+    pos = cCompact.indexOf(q);
+    if (pos === 0) {
+      qLen = q.length;
+      cLen = cCompact.length;
+      ratio = qLen / cLen;
+      var sPrefix = 930 + (ratio * 50) | 0;
+      if (sPrefix > best) best = sPrefix;
+    } else if (pos > 0) {
+      qLen = q.length;
+      cLen = cCompact.length;
+      ratio = qLen / cLen;
+      var sSub = 890 + (ratio * 40) | 0;
+      var penalty = pos * 3;
+      if (penalty > 90) penalty = 90;
+      sSub -= penalty;
+      if (sSub < 700) sSub = 700;
+      if (sSub > best) best = sSub;
+    }
   }
 
-  // Pencarian multi-kata: setiap token dicocokkan terpisah (toleran urutan kata)
-  if (tokens.length > 1) {
+  // Kalau sudah sangat yakin, tidak perlu fuzzy sama sekali.
+  if (best >= 700) return best;
+
+  // --- 2. Multi-token: sebagian kata kunci cocok (toleran urutan) ---
+  if (tokenList && tokenList.length > 1) {
     var matched = 0;
     var total = 0;
-    for (var i = 0; i < tokens.length; i++) {
-      var tCompact = tokens[i].compact;
-      var idx = cCompact.indexOf(tCompact);
-      if (idx === -1) {
-        idx = cStripped.indexOf(searchStripZeroPad_(tCompact));
-      }
+    for (var t = 0; t < tokenList.length; t++) {
+      var idx = cCompact.indexOf(tokenList[t]);
       if (idx !== -1) {
         matched++;
-        total += 1000 - Math.min(320, idx * 4);
+        var partial = 1000 - idx * 4;
+        if (partial < 680) partial = 680;
+        total += partial;
       }
     }
     if (matched > 0) {
-      var coverage = matched / tokens.length;
+      var coverage = matched / tokenList.length;
       var avg = total / matched;
       var tokenScore;
-      if (coverage >= 1) tokenScore = Math.round(avg * 0.80);
-      else if (coverage >= 0.5) tokenScore = Math.round(avg * 0.50);
-      else tokenScore = Math.round(avg * 0.28);
-      if (tokenScore > score) score = tokenScore;
+      if (coverage >= 1) tokenScore = (avg * 0.80) | 0;
+      else if (coverage >= 0.5) tokenScore = (avg * 0.50) | 0;
+      else tokenScore = (avg * 0.28) | 0;
+      if (tokenScore > best) best = tokenScore;
     }
   }
 
-  return score;
-}
+  if (best > 0) return best;
 
-/**
- * Skor dasar antara satu pasangan (kata kunci utuh vs isi sel).
- */
-function searchScorePair_(qNorm, qCompact, cNorm, cCompact, budget) {
-  if (!qCompact || !cCompact) return 0;
-
-  var qLen = qCompact.length;
-  var cLen = cCompact.length;
-
-  // 1. Sama persis (setelah normalisasi format)
-  if (qCompact === cCompact) return 1000;
-
-  var ratio = Math.min(qLen, cLen) / Math.max(qLen, cLen);
-
-  // 2. Sel diawali kata kunci
-  if (cCompact.indexOf(qCompact) === 0) {
-    return Math.round(930 + ratio * 50); // 930..980
-  }
-
-  // 3. Kata kunci ada di tengah sel
-  var pos = cCompact.indexOf(qCompact);
-  if (pos > 0) {
-    return Math.max(700, Math.round(890 + ratio * 40 - Math.min(90, pos * 3)));
-  }
-
-  // 4. Cocok pada teks normal (mis. kata kunci mengandung spasi)
-  if (qNorm && cNorm.indexOf(qNorm) !== -1) {
-    return Math.max(700, Math.round(870 + ratio * 40));
-  }
-
-  // 5. Fuzzy (toleran salah ketik): Levenshtein / Dice coefficient
-  if (qLen < 3 || qLen > 64 || cLen > 64) return 0;
-  if (Math.abs(qLen - cLen) > Math.max(2, Math.ceil(qLen * 0.5))) return 0;
+  // --- 3. Fuzzy (toleran salah ketik) — dibatasi budget ---
+  var qMain = qVariants[0];
+  var qMainLen = qMain.length;
+  if (qMainLen < 4 || qMainLen > 32) return 0;
   if (!budget || budget.lev >= budget.levMax) return 0;
-  if (qCompact.charAt(0) !== cCompact.charAt(0) &&
-    cCompact.indexOf(qCompact.substring(0, 2)) === -1) {
-    return 0;
+
+  var cLen2 = cCompact.length;
+  if (cLen2 > 32) return 0;
+  var diff = qMainLen > cLen2 ? qMainLen - cLen2 : cLen2 - qMainLen;
+  var maxDiff = qMainLen * 0.5;
+  if (maxDiff < 2) maxDiff = 2;
+  if (diff > maxDiff) return 0;
+
+  // Saringan murah: huruf pertama harus sama, atau 2 huruf pertama muncul di sel.
+  if (qMain.charCodeAt(0) !== cCompact.charCodeAt(0)) {
+    if (cCompact.indexOf(qMain.substring(0, 2)) === -1) return 0;
   }
 
   budget.lev++;
-  var lev = searchLevenshteinRatio_(qCompact, cCompact);
-  var dice = searchDiceCoefficient_(qCompact, cCompact);
-  var similarity = Math.max(lev, dice);
-  if (similarity < 0.5) return 0;
-
-  return Math.round(250 + similarity * 440); // 470..690
+  var sim = searchDiceCoefficient_(qMain, cCompact);
+  if (sim < 0.6) return 0;
+  return 250 + (sim * 440) | 0;
 }
 
 /**
- * Rasio kemiripan Levenshtein: 1 - (jarak / panjang terpanjang).
+ * Koefisien Dice berbasis bigram: tahan terhadap huruf tertukar.
+ * Dipakai sebagai satu-satunya ukuran fuzzy (Levenshtein dihapus karena
+ * kontribusinya kecil tetapi biayanya paling mahal di hot path).
  */
-function searchLevenshteinRatio_(a, b) {
+function searchDiceCoefficient_(a, b) {
   var la = a.length;
   var lb = b.length;
   if (!la || !lb) return 0;
-
-  var prev = new Array(lb + 1);
-  var cur = new Array(lb + 1);
-  var i, j;
-
-  for (j = 0; j <= lb; j++) prev[j] = j;
-
-  for (i = 1; i <= la; i++) {
-    cur[0] = i;
-    var ca = a.charCodeAt(i - 1);
-    for (j = 1; j <= lb; j++) {
-      var cost = (ca === b.charCodeAt(j - 1)) ? 0 : 1;
-      var v = prev[j] + 1;
-      if (cur[j - 1] + 1 < v) v = cur[j - 1] + 1;
-      if (prev[j - 1] + cost < v) v = prev[j - 1] + cost;
-      cur[j] = v;
-    }
-    var swap = prev;
-    prev = cur;
-    cur = swap;
-  }
-
-  var distance = prev[lb];
-  return 1 - (distance / Math.max(la, lb));
-}
-
-/**
- * Koefisien Dice berbasis bigram (tahan terhadap huruf tertukar).
- */
-function searchDiceCoefficient_(a, b) {
-  if (!a || !b) return 0;
   if (a === b) return 1;
-  if (a.length < 2 || b.length < 2) return 0;
+  if (la < 2 || lb < 2) return 0;
+  if (la > 32 || lb > 32) return 0;
 
-  var mapA = {};
-  var i;
-  for (i = 0; i < a.length - 1; i++) {
-    var ga = a.substr(i, 2);
-    mapA[ga] = (mapA[ga] || 0) + 1;
+  // Map bigram a (dibatasi 32 bigram, jadi array lebih cepat dari object)
+  var keys = [];
+  var vals = [];
+  var i, g, found;
+
+  for (i = 0; i < la - 1; i++) {
+    g = a.charCodeAt(i) * 256 + a.charCodeAt(i + 1);
+    found = -1;
+    for (var k = 0; k < keys.length; k++) {
+      if (keys[k] === g) { found = k; break; }
+    }
+    if (found === -1) { keys.push(g); vals.push(1); }
+    else vals[found]++;
   }
 
   var intersection = 0;
-  for (i = 0; i < b.length - 1; i++) {
-    var gb = b.substr(i, 2);
-    if (mapA[gb] && mapA[gb] > 0) {
-      mapA[gb] = mapA[gb] - 1;
-      intersection++;
+  for (i = 0; i < lb - 1; i++) {
+    g = b.charCodeAt(i) * 256 + b.charCodeAt(i + 1);
+    for (var m = 0; m < keys.length; m++) {
+      if (keys[m] === g && vals[m] > 0) { vals[m]--; intersection++; break; }
     }
   }
 
-  return (2 * intersection) / (a.length - 1 + b.length - 1);
+  return (2 * intersection) / (la - 1 + lb - 1);
 }
 
 // ============================================
@@ -634,33 +862,11 @@ function searchDiceCoefficient_(a, b) {
 // ============================================
 
 /**
- * Membentuk objek hasil yang ringkas & siap ditampilkan sebagai satu baris daftar.
+ * Membentuk objek hasil ringkas untuk pop-up. Judul & detail sudah disiapkan
+ * terpisah saat index dibangun, jadi di sini tidak ada parsing sama sekali.
  */
 function buildSearchResultItem_(match, rank) {
-  var cells = match.cells || [];
-  var noLf = cleanCell_(cells, 3);
-  var item = cleanCell_(cells, 4);
-  var kode = cleanCell_(cells, 5);
-  var spek = cleanCell_(cells, 6);
-  var sn = cleanCell_(cells, 14);
-  var pic = cleanCell_(cells, 15);
-  var status = cleanCell_(cells, 23);
-  var postDate = cleanCell_(cells, 2);
-
-  var titleParts = [];
-  if (noLf) titleParts.push(noLf);
-  if (item) titleParts.push('Item ' + item);
-  if (kode) titleParts.push(kode);
-  if (!titleParts.length) {
-    titleParts.push(spek || cleanCell_(cells, 8) || cleanCell_(cells, 7) || '(tanpa label)');
-  }
-
-  var detailParts = [];
-  if (spek && titleParts.indexOf(spek) === -1) detailParts.push(spek);
-  if (sn) detailParts.push('SN: ' + sn);
-  if (status) detailParts.push('Status: ' + status);
-  if (postDate) detailParts.push(postDate);
-
+  var display = match.display || { t: '', x: '' };
   return {
     rank: rank,
     row: match.row,
@@ -668,20 +874,13 @@ function buildSearchResultItem_(match, rank) {
     percent: Math.round((match.score / 1000) * 100),
     col: match.col,
     colLabel: match.colLabel,
-    matchedText: match.text,
-    title: titleParts.join(' · '),
-    detail: detailParts.join(' · '),
-    noLf: noLf,
-    item: item,
-    kode: kode,
-    spek: spek,
-    pic: pic,
-    status: status
+    title: display.t || '(tanpa label)',
+    detail: display.x || ''
   };
 }
 
 /**
- * Mengambil nilai sel (1-based) dari baris hasil pencarian sebagai teks bersih.
+ * Mengambil nilai sel (1-based) sebagai teks bersih untuk tampilan.
  */
 function cleanCell_(cells, colNumber) {
   var raw = cells[colNumber - 1];

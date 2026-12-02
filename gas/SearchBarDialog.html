@@ -234,6 +234,8 @@
     var INITIAL_KEYWORD = <?!= initialKeywordJson ?>;
     var SHEET_NAME = <?!= sheetNameJson ?>;
     var KEYWORD_RANGE = <?!= keywordRangeJson ?>;
+    var INDEX_VERSION = <?!= indexVersionJson ?>;
+    var CLIENT_INDEX = <?!= clientIndexJson ?>;
 
     var input = document.getElementById('searchInput');
     var clearBtn = document.getElementById('clearBtn');
@@ -248,6 +250,280 @@
     var searchToken = 0;
     var debounceTimer = null;
     var selecting = false;
+
+    // ---------------------------------------------------------------------
+    // CACHE HASIL PER KATA KUNCI + FILTER LOKAL
+    // ---------------------------------------------------------------------
+    // Setiap pencarian server mengembalikan sejumlah hasil beserta kata kunci
+    // yang dipakai. Hasilnya disimpan di memori. Selama user masih mengetik
+    // dengan prefix yang sama (mis. "bear" -> "beari" -> "bearing") dan masih
+    // di bawah REUSE_MS, hasil diambil dari cache lokal TANPA round-trip server.
+    var resultCache = {};
+    var lastQuery = '';
+    var lastQueryAt = 0;
+    var REUSE_MS = 1000;
+    var MAX_CACHE_ENTRIES = 40;
+
+    function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+
+    function cacheKeyFor(q) { return (INDEX_VERSION || '') + '|' + q; }
+
+    function pruneCache() {
+      var keys = Object.keys(resultCache);
+      if (keys.length <= MAX_CACHE_ENTRIES) return;
+      // Buang entri dengan waktu paling lama.
+      keys.sort(function (a, b) { return resultCache[a].at - resultCache[b].at; });
+      for (var i = 0; i < keys.length - MAX_CACHE_ENTRIES; i++) delete resultCache[keys[i]];
+    }
+
+    function putCache(q, data) {
+      resultCache[cacheKeyFor(q)] = { at: nowMs(), data: data };
+      pruneCache();
+    }
+
+    function getCache(q) {
+      var hit = resultCache[cacheKeyFor(q)];
+      return hit ? hit.data : null;
+    }
+
+    /**
+     * Cari hasil yang paling relevan di cache lokal untuk kata kunci yang baru
+     * diketik. Dipakai saat user menambah/menghapus karakter berturut-turut:
+     * hasil untuk prefix sebelumnya masih valid sebagai APPROKSIMASI, tapi
+     * kita hanya memakainya bila semua hasil memang memuat kata kunci baru.
+     */
+    function findCachedPrefix(keyword) {
+      var best = null;
+      for (var k in resultCache) {
+        if (!Object.prototype.hasOwnProperty.call(resultCache, k)) continue;
+        var q = k.split('|')[1];
+        if (!q || q === keyword) continue;
+        var isPrefixPair = keyword.indexOf(q) === 0 || q.indexOf(keyword) === 0;
+        if (!isPrefixPair) continue;
+        if (!best || q.length > best.q.length) best = { q: q, entry: resultCache[k] };
+      }
+      return best;
+    }
+
+    /**
+     * Saring hasil cache agar hanya yang benar-benar memuat kata kunci baru.
+     * Bila ada yang tersisa, tampilan bisa diperbarui seketika (0 ms) sambil
+     * menunggu jawaban server untuk hasil yang lengkap.
+     */
+    function filterCachedResults(keyword) {
+      var src = (lastQuery && resultCache[cacheKeyFor(lastQuery)]) ? resultCache[cacheKeyFor(lastQuery)].data : null;
+      if (!src || !src.results) {
+        var best = findCachedPrefix(keyword);
+        src = best ? best.entry.data : null;
+      }
+      if (!src || !src.results || !src.results.length) return false;
+
+      var needle = keyword.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!needle) return false;
+
+      var filtered = [];
+      for (var i = 0; i < src.results.length; i++) {
+        var r = src.results[i];
+        var hay = (r.title + ' ' + (r.detail || '')).toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (hay.indexOf(needle) !== -1) filtered.push(r);
+      }
+      if (!filtered.length) return false;
+
+      currentResults = filtered;
+      setStatus(filtered.length + ' dari cache');
+      countText.textContent = '';
+      renderResults(keyword);
+      return true;
+    }
+
+    // =====================================================================
+    // PENCARIAN SISI KLIEN
+    // =====================================================================
+    // Bila server mengirim index (CLIENT_INDEX tidak null), SEMUA pencarian
+    // dilakukan di memori browser. Tidak ada round-trip sama sekali setelah
+    // dialog terbuka. Skoring di sini meniru skoring server.
+
+    var CLIENT_READY = !!(CLIENT_INDEX && CLIENT_INDEX.rows && CLIENT_INDEX.rows.length);
+
+    function compactRaw(v) {
+      if (v === null || v === undefined) return '';
+      var s = String(v);
+      if (s.length > 400) s = s.substring(0, 400);
+      return s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    }
+
+    function stripZeroPad(compact) {
+      var s = String(compact || '');
+      var out = s.replace(/(^|\D)0+(\d)/g, '$1$2');
+      while (out !== s) {
+        s = out;
+        out = s.replace(/(^|\D)0+(\d)/g, '$1$2');
+      }
+      return out;
+    }
+
+    function diceCoefficient(a, b) {
+      var la = a.length, lb = b.length;
+      if (!la || !lb) return 0;
+      if (a === b) return 1;
+      if (la < 2 || lb < 2) return 0;
+      if (la > 32 || lb > 32) return 0;
+      var keys = [], vals = [], i, g, found, k;
+      for (i = 0; i < la - 1; i++) {
+        g = a.charCodeAt(i) * 256 + a.charCodeAt(i + 1);
+        found = -1;
+        for (k = 0; k < keys.length; k++) { if (keys[k] === g) { found = k; break; } }
+        if (found === -1) { keys.push(g); vals.push(1); } else { vals[found]++; }
+      }
+      var inter = 0;
+      for (i = 0; i < lb - 1; i++) {
+        g = b.charCodeAt(i) * 256 + b.charCodeAt(i + 1);
+        for (k = 0; k < keys.length; k++) {
+          if (keys[k] === g && vals[k] > 0) { vals[k]--; inter++; break; }
+        }
+      }
+      return (2 * inter) / (la - 1 + lb - 1);
+    }
+
+    function scoreCompact(qVariants, tokenList, c, budget) {
+      if (!c) return 0;
+      var best = 0, v, q, pos, qLen, cLen, ratio, s;
+
+      for (v = 0; v < qVariants.length; v++) {
+        q = qVariants[v];
+        if (q === c) return 1000;
+        pos = c.indexOf(q);
+        if (pos === 0) {
+          qLen = q.length; cLen = c.length; ratio = qLen / cLen;
+          s = (930 + ratio * 50) | 0;
+          if (s > best) best = s;
+        } else if (pos > 0) {
+          qLen = q.length; cLen = c.length; ratio = qLen / cLen;
+          s = (890 + ratio * 40) | 0;
+          var pen = pos * 3; if (pen > 90) pen = 90;
+          s -= pen;
+          if (s < 700) s = 700;
+          if (s > best) best = s;
+        }
+      }
+
+      if (best >= 700) return best;
+
+      if (tokenList && tokenList.length > 1) {
+        var matched = 0, total = 0, idx, partial;
+        for (var t = 0; t < tokenList.length; t++) {
+          idx = c.indexOf(tokenList[t]);
+          if (idx !== -1) {
+            matched++;
+            partial = 1000 - idx * 4;
+            if (partial < 680) partial = 680;
+            total += partial;
+          }
+        }
+        if (matched > 0) {
+          var cov = matched / tokenList.length;
+          var avg = total / matched;
+          var ts;
+          if (cov >= 1) ts = (avg * 0.80) | 0;
+          else if (cov >= 0.5) ts = (avg * 0.50) | 0;
+          else ts = (avg * 0.28) | 0;
+          if (ts > best) best = ts;
+        }
+      }
+
+      if (best > 0) return best;
+
+      var qMain = qVariants[0];
+      var ql = qMain.length;
+      if (ql < 4 || ql > 32) return 0;
+      if (!budget || budget.lev >= budget.levMax) return 0;
+      var cl = c.length;
+      if (cl > 32) return 0;
+      var diff = ql > cl ? ql - cl : cl - ql;
+      var maxDiff = ql * 0.5; if (maxDiff < 2) maxDiff = 2;
+      if (diff > maxDiff) return 0;
+      if (qMain.charCodeAt(0) !== c.charCodeAt(0) &&
+        c.indexOf(qMain.substring(0, 2)) === -1) return 0;
+
+      budget.lev++;
+      var sim = diceCoefficient(qMain, c);
+      if (sim < 0.6) return 0;
+      return (250 + sim * 440) | 0;
+    }
+
+    /**
+     * Pencarian penuh di klien memakai index yang dikirim server.
+     * @return {Object} respons dengan bentuk sama seperti server
+     */
+    function searchInClientIndex(keyword, maxResults) {
+      var qCompact = compactRaw(keyword);
+      var response = {
+        sheet: SHEET_NAME, query: keyword, scannedRows: 0, total: 0,
+        results: [], indexVersion: INDEX_VERSION, clientSide: true
+      };
+      if (!qCompact) return response;
+
+      var qStripped = stripZeroPad(qCompact);
+      var qVariants = [qCompact];
+      if (qStripped !== qCompact) qVariants.push(qStripped);
+
+      var words = qCompact.match(/[a-z]+|\d+/g) || [];
+      var tokenList = [];
+      for (var w = 0; w < words.length; w++) if (words[w].length >= 2) tokenList.push(words[w]);
+      if (tokenList.length < 2) tokenList = [];
+
+      var rows = CLIENT_INDEX.rows;
+      var labels = CLIENT_INDEX.columnLabels || [];
+      var keyCols = CLIENT_INDEX.keyCols || [];
+      var minScore = CLIENT_INDEX.minScore || 300;
+      var startRow = CLIENT_INDEX.startRow || 10;
+      var budget = { lev: 0, levMax: 1200 };
+      var best = [];
+
+      for (var r = 0; r < rows.length; r++) {
+        var packed = rows[r];
+        if (!packed) continue;
+        var compacts = packed.c, colIdx = packed.i;
+        var topScore = 0, topCol = 0;
+
+        for (var k = 0; k < compacts.length; k++) {
+          var sc = scoreCompact(qVariants, tokenList, compacts[k], budget);
+          if (sc <= 0) continue;
+          var colNum = colIdx[k];
+          if (keyCols.indexOf(colNum) !== -1) sc = sc > 985 ? 1000 : sc + 15;
+          if (sc > topScore) { topScore = sc; topCol = colNum; }
+        }
+
+        if (topScore >= minScore) {
+          best.push({ row: startRow + packed.r, score: topScore, col: topCol, display: packed.d });
+        }
+      }
+
+      response.scannedRows = rows.length;
+      best.sort(function (a, b) {
+        if (b.score !== a.score) return b.score - a.score;
+        var la = (a.display.t || '').length, lb = (b.display.t || '').length;
+        if (la !== lb) return la - lb;
+        return a.row - b.row;
+      });
+
+      response.total = best.length;
+      var upto = Math.min(best.length, maxResults);
+      for (var x = 0; x < upto; x++) {
+        var m = best[x];
+        response.results.push({
+          rank: x + 1,
+          row: m.row,
+          score: m.score,
+          percent: Math.round((m.score / 1000) * 100),
+          col: m.col,
+          colLabel: labels[m.col - 1] || '',
+          title: (m.display && m.display.t) || '(tanpa label)',
+          detail: (m.display && m.display.x) || ''
+        });
+      }
+      return response;
+    }
 
     // ---------- Helpers ----------
     function setStatus(text, kind) {
@@ -396,6 +672,7 @@
 
       if (!keyword) {
         currentResults = [];
+        lastQuery = '';
         countText.textContent = '';
         setStatus('');
         renderState(
@@ -406,23 +683,39 @@
         return;
       }
 
+      // ---- Jalur cepat: pencarian penuh di klien (0 round-trip) ----
+      if (CLIENT_READY) {
+        var localRes = searchInClientIndex(keyword, 60);
+        putCache(keyword, localRes);
+        applyServerResponse(localRes, keyword, false);
+        return;
+      }
+
+      // 1. Cache persis: kata kunci sama persis pernah dicari -> pakai langsung.
+      var exactCache = getCache(keyword);
+      if (exactCache) {
+        applyServerResponse(exactCache, keyword, true);
+        return;
+      }
+
+      // 2. Filter lokal seketika: saat user masih mengetik meneruskan kata kunci
+      //    sebelumnya, hasil lama disaring tanpa menunggu server sama sekali.
+      if (!immediate) {
+        filterCachedResults(keyword);
+      }
+
       var myToken = ++searchToken;
 
       var fire = function () {
         google.script.run
           .withSuccessHandler(function (res) {
             if (myToken !== searchToken) return; // hasil usang
-            currentResults = (res && res.results) ? res.results : [];
-
-            if (!currentResults.length) {
-              setStatus('');
-              countText.textContent = '';
-            } else {
-              setStatus(currentResults.length + ' ditampilkan');
-              countText.textContent = (res.total || currentResults.length) +
-                ' dari ' + (res.scannedRows || 0) + ' baris';
+            // Versi index berbeda = data sheet berubah -> buang cache lokal.
+            if (res && res.indexVersion && INDEX_VERSION && res.indexVersion !== INDEX_VERSION) {
+              resultCache = {};
             }
-            renderResults(keyword);
+            putCache(keyword, res || {});
+            applyServerResponse(res, keyword, false);
           })
           .withFailureHandler(function (err) {
             if (myToken !== searchToken) return;
@@ -435,7 +728,27 @@
       };
 
       if (immediate) fire();
-      else debounceTimer = setTimeout(fire, 180);
+      else debounceTimer = setTimeout(fire, 220);
+    }
+
+    function applyServerResponse(res, keyword, fromCache) {
+      lastQuery = keyword;
+      lastQueryAt = nowMs();
+      currentResults = (res && res.results) ? res.results : [];
+
+      if (!currentResults.length) {
+        setStatus('');
+        countText.textContent = '';
+      } else if (fromCache) {
+        setStatus(currentResults.length + ' hasil');
+        countText.textContent = '';
+      } else {
+        setStatus(currentResults.length + ' ditampilkan');
+        countText.textContent = (res.total || currentResults.length) +
+          ' dari ' + (res.scannedRows || 0) + ' baris' +
+          (res.clientSide ? ' · lokal' : '');
+      }
+      renderResults(keyword);
     }
 
     // ---------- Events ----------

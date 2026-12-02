@@ -5,8 +5,8 @@
  * Menguji tanpa Google Apps Script runtime:
  *  - Normalisasi keyword (case / format / leading zero tidak sensitif)
  *  - Skoring kemiripan & urutan hasil (terdekat -> terjauh)
- *  - Pembacaan keyword dari range merge J4:L5
- *  - Seleksi baris (scroll + setActiveRange)
+ *  - Index + cache chunked benar-benar aktif (bug lama: cache tak pernah dipakai)
+ *  - Pembacaan keyword dari range merge J4:L5 & seleksi baris
  *  - Batas kolom A:AB dan baris data mulai baris 10
  *
  * Usage: node scripts/test_search_bar.mjs
@@ -24,20 +24,11 @@ const rootDir = path.resolve(__dirname, '..');
 
 const searchBarCode = fs.readFileSync(path.join(rootDir, 'gas', 'SearchBar.gs'), 'utf8');
 
+const TOTAL_COLS = 28;
+
 // ---------------------------------------------------------------------------
 // Mock sheet builder
 // ---------------------------------------------------------------------------
-function colLetter(n) {
-  let letters = '';
-  let x = n;
-  while (x > 0) {
-    const rem = (x - 1) % 26;
-    letters = String.fromCharCode(65 + rem) + letters;
-    x = Math.floor((x - 1) / 26);
-  }
-  return letters;
-}
-
 function a1ToRowCol(a1) {
   const m = String(a1).match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
   if (!m) throw new Error('Bad A1: ' + a1);
@@ -55,37 +46,30 @@ function a1ToRowCol(a1) {
 }
 
 /**
- * Membuat mock sheet. `grid` = array of rows (0-based, row N => grid[N-1]).
+ * @param name sheet name
+ * @param grid array of rows (0-based; row N => grid[N-1])
+ * @param opts { lastRow, lastColumn, maxRows, sheetId }
  */
 function buildMockSheet(name, grid, opts = {}) {
-  const lastRowProbe = opts.lastRow || grid.length;
-  const state = {
-    activeRange: null,
-    activated: false,
-    toasts: []
-  };
+  const state = { activeRange: null, activated: false, rangeReads: 0 };
 
   const sheet = {
     getName: () => name,
-    getSheetId: () => opts.sheetId !== undefined ? opts.sheetId : 123456,
-    getLastRow: () => lastRowProbe,
-    getLastColumn: () => opts.lastColumn || 28,
-    getMaxRows: () => opts.maxRows || Math.max(lastRowProbe, 1000),
+    getSheetId: () => (opts.sheetId !== undefined ? opts.sheetId : 123456),
+    getLastRow: () => (opts.lastRow !== undefined ? opts.lastRow : grid.length),
+    getLastColumn: () => opts.lastColumn || TOTAL_COLS,
+    getMaxRows: () => opts.maxRows || Math.max(opts.lastRow || grid.length, 1000),
 
-    // A1 notation (dipakai untuk range keyword J4:L5)
     getRange: (a, b, c, d) => {
       let startRow, startCol, numRows, numCols;
       if (typeof a === 'string') {
-        const parsed = a1ToRowCol(a);
-        startRow = parsed.startRow;
-        startCol = parsed.startCol;
-        numRows = parsed.endRow - parsed.startRow + 1;
-        numCols = parsed.endCol - parsed.startCol + 1;
+        const p = a1ToRowCol(a);
+        startRow = p.startRow; startCol = p.startCol;
+        numRows = p.endRow - p.startRow + 1;
+        numCols = p.endCol - p.startCol + 1;
       } else {
-        startRow = a;
-        startCol = b;
-        numRows = c;
-        numCols = d;
+        startRow = a; startCol = b; numRows = c; numCols = d;
+        state.rangeReads++;
       }
 
       const slice = () => {
@@ -116,13 +100,8 @@ function buildMockSheet(name, grid, opts = {}) {
       };
     },
 
-    activate: () => {
-      state.activated = true;
-    },
-    setActiveRange: (range) => {
-      state.activeRange = range;
-      return range;
-    },
+    activate: () => { state.activated = true; },
+    setActiveRange: (range) => { state.activeRange = range; return range; },
     getActiveCell: () => ({ getRow: () => (state.activeRange ? state.activeRange.startRow : 0) })
   };
 
@@ -130,25 +109,52 @@ function buildMockSheet(name, grid, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Sandbox setup
+// CacheService asli: batas 100KB per key + TTL
 // ---------------------------------------------------------------------------
-function makeSandbox(sheet, extraSpreadsheet = {}) {
+function makeCacheService() {
+  const store = new Map();
+  const stats = { gets: 0, puts: 0, rejected: 0, removed: 0 };
+  return {
+    stats,
+    reset() { store.clear(); stats.gets = 0; stats.puts = 0; stats.rejected = 0; stats.removed = 0; },
+    keys: () => [...store.keys()],
+    api: {
+      get(k) {
+        stats.gets++;
+        const v = store.get(k);
+        return v === undefined ? null : v;
+      },
+      getAll(ks) {
+        stats.gets += ks.length;
+        const out = {};
+        for (const k of ks) if (store.has(k)) out[k] = store.get(k);
+        return out;
+      },
+      put(k, v) {
+        stats.puts++;
+        if (typeof v === 'string' && v.length > 102400) { stats.rejected++; return; }
+        store.set(k, v);
+      },
+      putAll(obj) {
+        for (const k of Object.keys(obj)) {
+          stats.puts++;
+          if (typeof obj[k] === 'string' && obj[k].length > 102400) { stats.rejected++; continue; }
+          store.set(k, obj[k]);
+        }
+      },
+      remove(k) { stats.removed++; store.delete(k); }
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sandbox: context BARU tiap pemanggilan (meniru GAS execution context)
+// ---------------------------------------------------------------------------
+function makeSandbox(sheet, cacheSvc, extra = {}) {
   const sandbox = {
     Logger: { log: () => {} },
     Session: { getScriptTimeZone: () => 'Asia/Jakarta' },
-    CacheService: {
-      _store: {},
-      getScriptCache() {
-        const store = this._store;
-        return {
-          get: (k) => (k in store ? store[k] : null),
-          put: (k, v) => { store[k] = v; },
-          remove: (k) => { delete store[k]; },
-          getAll: (keys) => Object.fromEntries(keys.map((k) => [k, store[k] || null])),
-          putAll: (obj) => Object.assign(store, obj)
-        };
-      }
-    },
+    CacheService: { getScriptCache: () => cacheSvc.api },
     PropertiesService: {
       getScriptProperties: () => ({ getProperty: () => null, setProperty: () => {} }),
       getDocumentProperties: () => ({ getProperty: () => null, setProperty: () => {} })
@@ -158,19 +164,16 @@ function makeSandbox(sheet, extraSpreadsheet = {}) {
       getActiveSpreadsheet: () => ({
         getActiveSheet: () => sheet,
         getId: () => 'mock-spreadsheet-id',
-        toast: (msg) => { extraSpreadsheet.toasts = extraSpreadsheet.toasts || []; extraSpreadsheet.toasts.push(msg); },
-        ...extraSpreadsheet
+        toast: (msg) => { extra.toasts = extra.toasts || []; extra.toasts.push(msg); }
       }),
-      getUi: () => ({
-        alert: () => {},
-        showModalDialog: () => {}
-      })
+      getUi: () => ({ alert: () => {}, showModalDialog: () => {} })
     },
     HtmlService: {
       createTemplateFromFile: (name) => ({
         initialKeywordJson: '""',
         sheetNameJson: '""',
         keywordRangeJson: '""',
+        indexVersionJson: '""',
         evaluate() {
           const o = {
             setWidth() { return o; },
@@ -181,197 +184,153 @@ function makeSandbox(sheet, extraSpreadsheet = {}) {
         }
       })
     },
-    // Konstanta yang dipakai SearchBar.gs
-    SEARCH_KEYWORD_RANGE: 'J4:L5',
-    SEARCH_HEADER_ROW: 8,
-    SEARCH_DATA_START_ROW: 10,
-    SEARCH_TOTAL_COLS: 28,
-    SEARCH_DEFAULT_LIMIT: 40,
-    SEARCH_MAX_LIMIT: 200,
-    SEARCH_MAX_CELL_LEN: 180,
-    SEARCH_FUZZY_BUDGET: 5000,
-    SEARCH_MIN_SCORE: 300,
-    SEARCH_KEY_COLS: [3, 4, 5, 6, 14],
-    // Modul lain yang direferensikan (di-stub)
     getMonitoringSheet: () => sheet,
     verifyAppSignature: () => true
   };
+  vm.createContext(sandbox);
+  vm.runInContext(searchBarCode, sandbox, { filename: 'SearchBar.gs' });
   return sandbox;
 }
 
-// Header row 8 (label kolom) + data mulai baris 10
-const TOTAL_COLS = 28;
+// Simbol konstanta dipakai dari dalam file .gs itu sendiri (var global),
+// jadi tidak perlu di-inject.
+
+// ---------------------------------------------------------------------------
+// Dataset
+// ---------------------------------------------------------------------------
 function blankRows(n) {
   return Array.from({ length: n }, () => new Array(TOTAL_COLS).fill(''));
 }
 
-function makeRow({ noLf, item, kode, spek, proyek, status, pic, driver, penerima, batch, wbs }) {
+function makeRow({ noLf, item, kode, spek, proyek, status, pic, driver, penerima, batch, wbs, sn }) {
   const row = new Array(TOTAL_COLS).fill('');
-  row[1] = '12/01/2026';   // B Post Date
-  row[2] = noLf || '';     // C No LF
-  row[3] = item || '';     // D Item
-  row[4] = kode || '';     // E Kode Material
-  row[5] = spek || '';     // F Spesifikasi
-  row[6] = wbs || '';      // G WBS
-  row[7] = proyek || '';   // H Proyek
-  row[9] = batch || '';    // J TS/Batch/Set
-  row[13] = '';            // N SN
-  row[14] = pic || '';     // O PIC
-  row[18] = driver || '';  // S Driver
-  row[22] = status || '';  // W Status
-  row[26] = penerima || ''; // AA Penerima
+  row[1] = '12/01/2026';
+  row[2] = noLf || '';
+  row[3] = item || '';
+  row[4] = kode || '';
+  row[5] = spek || '';
+  row[6] = wbs || '';
+  row[7] = proyek || '';
+  row[9] = batch || '';
+  row[13] = sn || '';
+  row[14] = pic || '';
+  row[18] = driver || '';
+  row[22] = status || '';
+  row[26] = penerima || '';
   return row;
 }
 
 const headerRow8 = new Array(TOTAL_COLS).fill('');
-const headerLabels = [
-  'NO', 'Post Date', 'No LF', 'Item', 'Kode Material', 'Spesifikasi', 'WBS', 'Proyek',
+['NO', 'Post Date', 'No LF', 'Item', 'Kode Material', 'Spesifikasi', 'WBS', 'Proyek',
   'Type Car', 'TS/Batch/Set', 'Qty Diminta', 'Qty Diserahkan', 'UoM', 'SN', 'PIC KPM',
   'Keterangan', 'Dari/ws awal', 'Tujuan/ws tujuan', 'Driver', 'Waktu Berangkat',
   'Waktu Tiba', 'Durasi', 'Status Tracking', 'Foto Berangkat', 'Foto Tiba',
   'GPS Track', 'Penerima', 'Foto Diterima'
-];
-headerLabels.forEach((label, i) => { headerRow8[i] = label; });
+].forEach((label, i) => { headerRow8[i] = label; });
 
-// Grid: rows 1..9 (row8 = header), data at 10+
 const grid = blankRows(9);
 grid[7] = headerRow8; // row 8
 
-// Baris 10-16 data contoh
-grid[9] = makeRow({
-  noLf: '001/PPO/LF/IX/2026', item: '1', kode: '22B58SP83101ASX00',
+grid[9] = makeRow({ noLf: '001/PPO/LF/IX/2026', item: '1', kode: '22B58SP83101ASX00',
   spek: 'Connector Housing, Harting 09 32 018', proyek: 'Proyek Alpha',
-  status: 'Diterima', pic: 'Aang', driver: 'Sutrisno', penerima: 'Budi'
-});
-grid[10] = makeRow({
-  noLf: '001/PPO/LF/IX/2026', item: '2', kode: '22D17KU00015GCX00',
+  status: 'Diterima', pic: 'Aang', driver: 'Sutrisno', penerima: 'Budi', sn: 'SN-100010' });
+grid[10] = makeRow({ noLf: '001/PPO/LF/IX/2026', item: '2', kode: '22D17KU00015GCX00',
   spek: 'Skun Fork non Insulated KSP SNB', proyek: 'Proyek Alpha',
-  status: 'Diterima', pic: 'Aang', driver: 'Sutrisno', penerima: 'Budi'
-});
-grid[11] = makeRow({
-  noLf: '002/PPO/LF/IX/2026', item: '1', kode: 'MTR-00123',
-  spek: 'Bearing 6205 C3', proyek: 'Proyek Beta',
-  status: 'Jalan', pic: 'Aang', driver: 'Sutrisno'
-});
-grid[12] = makeRow({
-  noLf: '010/PPO/LF/IX/2026', item: '1', kode: 'MTR-00124',
-  spek: 'Bearing 6206 C3', proyek: 'Proyek Gamma',
-  status: 'Antri', pic: 'Budi', driver: 'Wawan'
-});
-grid[13] = makeRow({
-  noLf: '011/PPO/LF/IX/2026', item: '1', kode: 'KIPAS-5X5',
-  spek: 'Kipas Fan 5x5cm 24V', proyek: 'Proyek Delta',
-  status: 'Tiba', pic: 'Aang', driver: 'Sutrisno'
-});
-grid[14] = makeRow({
-  noLf: '012/PPO/LF/IX/2026', item: '1', kode: 'AUTOSOL-1',
-  spek: 'Autosol Pasta 100gr', proyek: 'Proyek Delta',
-  status: 'Diterima', pic: 'Budi', driver: 'Wawan', penerima: 'Aang'
-});
-grid[15] = makeRow({
-  noLf: '013/PPO/LF/IX/2026', item: '1', kode: 'LED-HIJAU',
-  spek: 'LED Hijau 5mm', proyek: 'Proyek Delta',
-  status: 'Antri', pic: 'Aang', driver: 'Sutrisno'
-});
-// baris 17-19 dibiarkan kosong (harus tidak muncul di hasil)
+  status: 'Diterima', pic: 'Aang', driver: 'Sutrisno', penerima: 'Budi' });
+grid[11] = makeRow({ noLf: '002/PPO/LF/IX/2026', item: '1', kode: 'MTR-00123',
+  spek: 'Bearing 6205 C3', proyek: 'Proyek Beta', status: 'Jalan', pic: 'Aang', driver: 'Sutrisno' });
+grid[12] = makeRow({ noLf: '010/PPO/LF/IX/2026', item: '1', kode: 'MTR-00124',
+  spek: 'Bearing 6206 C3', proyek: 'Proyek Gamma', status: 'Antri', pic: 'Budi', driver: 'Wawan' });
+grid[13] = makeRow({ noLf: '011/PPO/LF/IX/2026', item: '1', kode: 'KIPAS-5X5',
+  spek: 'Kipas Fan 5x5cm 24V', proyek: 'Proyek Delta', status: 'Tiba', pic: 'Aang', driver: 'Sutrisno' });
+grid[14] = makeRow({ noLf: '012/PPO/LF/IX/2026', item: '1', kode: 'AUTOSOL-1',
+  spek: 'Autosol Pasta 100gr', proyek: 'Proyek Delta', status: 'Diterima', pic: 'Budi', driver: 'Wawan', penerima: 'Aang' });
+grid[15] = makeRow({ noLf: '013/PPO/LF/IX/2026', item: '1', kode: 'LED-HIJAU',
+  spek: 'LED Hijau 5mm', proyek: 'Proyek Delta', status: 'Antri', pic: 'Aang', driver: 'Sutrisno' });
 
-// Keyword di J4:L5 (merge) => row 4 = grid[3], row 5 = grid[4]
-const KEYWORD_TEXT = '  bearing 6205  ';
-grid[3][9] = KEYWORD_TEXT;  // J4
-grid[3][10] = '';           // K4
-grid[3][11] = '';           // L4
-grid[4][9] = '';            // J5
-grid[4][10] = '';           // K5
-grid[4][11] = '';           // L5
+// Keyword J4:L5 => row4 = grid[3], row5 = grid[4]
+grid[3][9] = '  bearing 6205  ';
 
 const mock = buildMockSheet('Lf Monitor', grid, { lastRow: 16, lastColumn: 28 });
 const sheetState = mock.state;
-const spreadsheetExtra = {};
-const sandbox = makeSandbox(mock.sheet, spreadsheetExtra);
-vm.createContext(sandbox);
-vm.runInContext(searchBarCode, sandbox);
+const cacheSvc = makeCacheService();
+const extra = {};
+
+// Sandbox "utama" — dibuat sekali untuk semua test.
+// Catatan: karena GAS membuat context baru per panggilan, cache harus tetap
+// jalan hanya lewat CacheService, bukan lewat variabel global. Inilah yang diuji.
+const sandbox = makeSandbox(mock.sheet, cacheSvc, extra);
 
 // ---------------------------------------------------------------------------
 // Test 1: normalisasi case & format insensitive
 // ---------------------------------------------------------------------------
-assert.strictEqual(sandbox.searchNormalize_('  BEARING  '), 'bearing');
-assert.strictEqual(sandbox.searchCompact_('001/PPO/LF/IX/2026'), '001ppolfix2026');
-assert.strictEqual(sandbox.searchCompact_('MTR-001.23 / A'), 'mtr00123a');
+assert.strictEqual(sandbox.searchCompactRaw_('  BEARING  '), 'bearing');
+assert.strictEqual(sandbox.searchCompactRaw_('001/PPO/LF/IX/2026'), '001ppolfix2026');
+assert.strictEqual(sandbox.searchCompactRaw_('MTR-001.23 / A'), 'mtr00123a');
 assert.strictEqual(
-  sandbox.searchCompact_('001/PPO/LF/IX/2026'),
-  sandbox.searchCompact_(' 001 / ppo / lf / ix / 2026 '),
+  sandbox.searchCompactRaw_('001/PPO/LF/IX/2026'),
+  sandbox.searchCompactRaw_(' 001 / ppo / lf / ix / 2026 '),
   'Format berbeda harus jadi compact yang sama'
 );
 assert.strictEqual(sandbox.searchStripZeroPad_('001ppolfix2026'), '1ppolfix2026');
 assert.strictEqual(sandbox.searchStripZeroPad_('mtr000123'), 'mtr123');
 assert.strictEqual(sandbox.searchStripZeroPad_('100'), '100', 'Zero di tengah/akhir tidak boleh hilang');
-console.log('✓ Test 1 Passed: normalisasi case & format insensitive bekerja (001 == 1, tanda baca diabaikan)');
+console.log('✓ Test 1 Passed: normalisasi case & format insensitive (001 == 1, tanda baca diabaikan)');
 
 // ---------------------------------------------------------------------------
 // Test 2: skor exact = 1000, prefix > substring
 // ---------------------------------------------------------------------------
 const budget = { lev: 0, levMax: 5000 };
-const qN = sandbox.searchNormalize_('bearing 6205 c3');
-const qC = sandbox.searchCompact_(qN);
-const qTokens = sandbox.buildSearchTokens_(qN);
-const tokens = qTokens.length ? qTokens : [qC];
+const scoreExact = sandbox.searchScoreCompact_(['bearing6205c3', 'bearing6205c3'], [], 'bearing6205c3', budget);
+assert.strictEqual(scoreExact, 1000, 'Exact match harus 1000, dapat ' + scoreExact);
 
-const scoreExact = sandbox.searchScoreCell_(qN, qC, tokens, sandbox.searchNormalize_('Bearing 6205 C3'), sandbox.searchCompact_('Bearing 6205 C3'), budget);
-assert.strictEqual(scoreExact, 1000, 'Exact match (case & format beda) harus 1000, dapat ' + scoreExact);
-
-const scorePrefix = sandbox.searchScoreCell_(qC, qC, tokens, sandbox.searchNormalize_('Bearing 6205 C3 long shaft'), sandbox.searchCompact_('Bearing 6205 C3 long shaft'), budget);
-const scoreSubstring = sandbox.searchScoreCell_(qC, qC, tokens, sandbox.searchNormalize_('Spare bearing 6205 c3 mesin'), sandbox.searchCompact_('Spare bearing 6205 c3 mesin'), budget);
+const scorePrefix = sandbox.searchScoreCompact_(['bearing6205c3'], [], 'bearing6205c3longshaft', budget);
+const scoreSubstring = sandbox.searchScoreCompact_(['bearingc3'], [], 'sparebearingc3mesin', budget);
 assert.ok(scorePrefix > scoreSubstring, `Prefix (${scorePrefix}) harus > substring (${scoreSubstring})`);
 assert.ok(scoreExact > scorePrefix, `Exact (${scoreExact}) harus > prefix (${scorePrefix})`);
 console.log('✓ Test 2 Passed: urutan skor exact > prefix > substring');
 
 // ---------------------------------------------------------------------------
-// Test 3: fuzzy — salah ketik 1 huruf tetap dapat skor wajar
+// Test 3: fuzzy — salah ketik 1 huruf tetap dapat skor wajar; teks jauh = 0
 // ---------------------------------------------------------------------------
 const fuzzyBudget = { lev: 0, levMax: 5000 };
-const scoreFuzzy = sandbox.searchScoreCell_(
-  sandbox.searchNormalize_('autosol'), sandbox.searchCompact_('autosol'), [{ compact: 'autosol', norm: 'autosol' }],
-  sandbox.searchNormalize_('autosl'), sandbox.searchCompact_('autosl'), fuzzyBudget
-);
+const scoreFuzzy = sandbox.searchScoreCompact_(['autosol'], [], 'autosl', fuzzyBudget);
 assert.ok(scoreFuzzy > 0, 'Fuzzy typo harus dapat skor > 0');
 assert.ok(scoreFuzzy < 1000, 'Fuzzy typo tidak boleh dianggap exact');
-const scoreFar = sandbox.searchScoreCell_(
-  sandbox.searchNormalize_('autosol'), sandbox.searchCompact_('autosol'), [{ compact: 'autosol', norm: 'autosol' }],
-  sandbox.searchNormalize_('zzz qqq'), sandbox.searchCompact_('zzzqqq'), fuzzyBudget
-);
+const scoreFar = sandbox.searchScoreCompact_(['autosol'], [], 'zzzqqq', fuzzyBudget);
 assert.strictEqual(scoreFar, 0, 'Teks yang sama sekali tidak mirip harus skor 0');
-console.log(`✓ Test 3 Passed: fuzzy typo mendapat skor ${scoreFuzzy} (antara 1..999), teks jauh = 0`);
+console.log(`✓ Test 3 Passed: fuzzy typo = ${scoreFuzzy} (1..999), teks jauh = 0`);
 
 // ---------------------------------------------------------------------------
-// Test 4: keyword dibaca dari J4:L5 (merge), trim & dinormalisasi
+// Test 4: keyword dibaca dari J4:L5 (merge), trim & rapi
 // ---------------------------------------------------------------------------
 const keyword = sandbox.readSearchKeyword_(mock.sheet);
-assert.strictEqual(keyword, 'bearing 6205', 'Keyword dari J4:L5 harus ter-trim rapi, dapat: [' + keyword + ']');
+assert.strictEqual(keyword, 'bearing 6205', 'Keyword dari J4:L5 harus rapi, dapat: [' + keyword + ']');
 console.log('✓ Test 4 Passed: readSearchKeyword_ membaca merge J4:L5 => "bearing 6205"');
 
 // ---------------------------------------------------------------------------
-// Test 5: searchKpmRows — hasil terurut terdekat -> terjauh, hanya baris 10+
+// Test 5: searchKpmRows — terurut terdekat -> terjauh, hanya baris 10+
 // ---------------------------------------------------------------------------
+cacheSvc.reset();
 const res = sandbox.searchKpmRows('bearing 6205', 40);
 assert.ok(res, 'Respons tidak boleh null');
 assert.strictEqual(res.sheet, 'Lf Monitor');
 assert.ok(res.results.length >= 2, 'Harus menemukan minimal 2 baris bearing, dapat ' + res.results.length);
 
 const rowsFound = res.results.map((r) => r.row);
-assert.ok(rowsFound.indexOf(12) !== -1, 'Baris 12 (Bearing 6205 C3) harus muncul');
-assert.ok(rowsFound.indexOf(13) !== -1, 'Baris 13 (Bearing 6206 C3) harus muncul');
-assert.strictEqual(res.results[0].row, 12, 'Baris 12 harus peringkat 1 (exact-ish), dapat baris ' + res.results[0].row);
-assert.ok(res.results[0].percent >= res.results[1].percent, 'Urutan harus dari skor tertinggi');
+assert.ok(rowsFound.indexOf(12) !== -1, 'Baris 12 (Bearing 6205 C3) harus muncul. Dapat: ' + rowsFound.join(','));
+assert.ok(rowsFound.indexOf(13) !== -1, 'Baris 13 (Bearing 6206 C3) harus muncul. Dapat: ' + rowsFound.join(','));
+assert.strictEqual(res.results[0].row, 12, 'Baris 12 harus peringkat 1, dapat baris ' + res.results[0].row);
 for (let i = 1; i < res.results.length; i++) {
   assert.ok(res.results[i - 1].score >= res.results[i].score, 'Skor harus monoton menurun di peringkat ' + (i + 1));
 }
 for (const r of res.results) {
   assert.ok(r.row >= 10, 'Baris hasil harus >= 10 (data), dapat ' + r.row);
 }
-console.log(`✓ Test 5 Passed: searchKpmRows menemukan ${res.results.length} hasil, urut terdekat->terjauh (Row ${res.results.map(r => r.row).join(', ')})`);
+console.log(`✓ Test 5 Passed: ${res.results.length} hasil, urut terdekat->terjauh (Row ${rowsFound.join(', ')})`);
 
 // ---------------------------------------------------------------------------
-// Test 6: format sensitive — No LF "001/PPO/LF/IX/2026" bisa dicari "1/ppo/lf/ix/2026"
+// Test 6: format sensitive — "001/PPO/LF/IX/2026" bisa dicari "1/ppo/lf/ix/2026"
 // ---------------------------------------------------------------------------
 const resNoLfCompact = sandbox.searchKpmRows('1/ppo/lf/ix/2026', 40);
 const noLfRows = resNoLfCompact.results.map((r) => r.row);
@@ -388,17 +347,17 @@ assert.strictEqual(resEmpty.total, 0);
 console.log('✓ Test 7 Passed: keyword kosong menghasilkan 0 hasil tanpa error');
 
 // ---------------------------------------------------------------------------
-// Test 8: batas limit dihormati & nilai limit aneh ditangani
+// Test 8: limit dihormati & nilai limit aneh ditangani
 // ---------------------------------------------------------------------------
 const resLimit = sandbox.searchKpmRows('proyek', 1);
 assert.strictEqual(resLimit.results.length, 1, 'Limit 1 harus mengembalikan tepat 1 hasil');
 assert.ok(resLimit.total >= 1, 'total tetap melaporkan semua kecocokan');
 const resBadLimit = sandbox.searchKpmRows('bearing', 'abc');
 assert.ok(resBadLimit.results.length > 0, 'Limit tidak valid harus fallback ke default, bukan error');
-console.log('✓ Test 8 Passed: limit dihormati dan limit tidak valid di-fallback ke default');
+console.log('✓ Test 8 Passed: limit dihormati dan limit tidak valid di-fallback');
 
 // ---------------------------------------------------------------------------
-// Test 9: goToSearchRow memilih baris & scroll (setActiveRange dipanggil)
+// Test 9: goToSearchRow memilih baris & scroll
 // ---------------------------------------------------------------------------
 sheetState.activeRange = null;
 sheetState.activated = false;
@@ -408,10 +367,10 @@ assert.strictEqual(goRes.row, 12);
 assert.ok(sheetState.activeRange, 'setActiveRange harus dipanggil');
 assert.strictEqual(sheetState.activeRange.startRow, 12, 'Range aktif harus di baris 12');
 assert.strictEqual(sheetState.activeRange.startCol, 1, 'Range aktif mulai kolom 1');
-assert.strictEqual(sheetState.activeRange.numCols, 28, 'Range aktif harus melebar sampai kolom AB (28)');
-assert.ok(sheetState.activated, 'sheet.activate() harus dipanggil agar view scroll ke baris tsb');
-assert.ok((spreadsheetExtra.toasts || []).length > 0, 'Toast konfirmasi harus ditampilkan');
-console.log(`✓ Test 9 Passed: goToSearchRow(12) memilih baris 12 kolom A:AB dan mengaktifkan sheet (toast: "${spreadsheetExtra.toasts[0]}")`);
+assert.strictEqual(sheetState.activeRange.numCols, 28, 'Range aktif harus sampai kolom AB (28)');
+assert.ok(sheetState.activated, 'sheet.activate() harus dipanggil agar view scroll');
+assert.ok((extra.toasts || []).length > 0, 'Toast konfirmasi harus ditampilkan');
+console.log(`✓ Test 9 Passed: goToSearchRow(12) memilih baris 12 A:AB (toast: "${extra.toasts[0]}")`);
 
 // ---------------------------------------------------------------------------
 // Test 10: goToSearchRow menolak nomor baris tidak valid
@@ -422,18 +381,18 @@ assert.throws(() => sandbox.goToSearchRow(99999), /di luar jangkauan/i, 'Baris d
 console.log('✓ Test 10 Passed: goToSearchRow memvalidasi nomor baris (abc/0/99999 ditolak)');
 
 // ---------------------------------------------------------------------------
-// Test 11: hasil menyertakan metadata tampilan (title, detail, percent, colLabel)
+// Test 11: metadata hasil lengkap (title, detail, percent, colLabel)
 // ---------------------------------------------------------------------------
 const first = res.results[0];
 assert.ok(first.title.length > 0, 'title tidak boleh kosong');
 assert.ok(first.title.includes('002/PPO/LF/IX/2026'), 'title harus memuat No LF baris 12, dapat: ' + first.title);
-assert.ok(typeof first.percent === 'number' && first.percent >= 0 && first.percent <= 100, 'percent harus 0..100');
+assert.ok(first.detail.includes('Bearing 6205 C3'), 'detail harus memuat spesifikasi, dapat: ' + first.detail);
+assert.ok(typeof first.percent === 'number' && first.percent >= 0 && first.percent <= 100, 'percent 0..100');
 assert.ok(first.colLabel && first.colLabel.length > 0, 'colLabel harus terisi');
-assert.ok(first.matchedText.length > 0, 'matchedText harus terisi');
-console.log(`✓ Test 11 Passed: metadata hasil lengkap (title="${first.title}", ${first.percent}% di kolom ${first.colLabel})`);
+console.log(`✓ Test 11 Passed: metadata lengkap (title="${first.title}", ${first.percent}% di ${first.colLabel})`);
 
 // ---------------------------------------------------------------------------
-// Test 12: baris kosong tidak pernah muncul di hasil
+// Test 12: baris kosong tidak pernah muncul
 // ---------------------------------------------------------------------------
 for (const row of res.results) {
   assert.ok(row.row < 17, 'Baris kosong 17+ tidak boleh muncul, dapat ' + row.row);
@@ -441,21 +400,21 @@ for (const row of res.results) {
 console.log('✓ Test 12 Passed: baris kosong tidak masuk daftar hasil');
 
 // ---------------------------------------------------------------------------
-// Test 13: kata kunci parsial satu kata (multi-token) tetap jalan
+// Test 13: pencarian driver case-insensitive
 // ---------------------------------------------------------------------------
-const resPartial = sandbox.searchKpmRows('sutrisno', 40);
-const driverRows = resPartial.results.map((r) => r.row);
-assert.ok(driverRows.indexOf(10) !== -1, 'Cari driver "sutrisno" harus menemukan baris 10. Dapat: ' + driverRows.join(','));
-const resPartialUpper = sandbox.searchKpmRows('SUTRISNO', 40);
+const resDriver = sandbox.searchKpmRows('sutrisno', 40);
+const driverRows = resDriver.results.map((r) => r.row);
+assert.ok(driverRows.indexOf(10) !== -1, 'Cari "sutrisno" harus menemukan baris 10. Dapat: ' + driverRows.join(','));
+const resDriverUpper = sandbox.searchKpmRows('SUTRISNO', 40);
 assert.deepStrictEqual(
-  resPartialUpper.results.map((r) => r.row),
+  resDriverUpper.results.map((r) => r.row),
   driverRows,
-  'Case tidak boleh mempengaruhi hasil (SUTRISNO == sutrisno)'
+  'Case tidak boleh mempengaruhi hasil'
 );
-console.log('✓ Test 13 Passed: pencarian driver case-insensitive menghasilkan baris identik');
+console.log('✓ Test 13 Passed: pencarian driver case-insensitive hasil identik');
 
 // ---------------------------------------------------------------------------
-// Test 14: columnLetter_ konversi kolom 1..28 => A..AB
+// Test 14: columnLetter_ 1..28 => A..Z, AA, AB
 // ---------------------------------------------------------------------------
 assert.strictEqual(sandbox.columnLetter_(1), 'A');
 assert.strictEqual(sandbox.columnLetter_(26), 'Z');
@@ -464,14 +423,12 @@ assert.strictEqual(sandbox.columnLetter_(28), 'AB');
 console.log('✓ Test 14 Passed: columnLetter_ 1..28 => A..Z, AA, AB');
 
 // ---------------------------------------------------------------------------
-// Test 15: lebih dari satu token (urutan kata bebas)
+// Test 15: urutan kata bebas
 // ---------------------------------------------------------------------------
 const resMultiToken = sandbox.searchKpmRows('6205 bearing', 40);
-assert.ok(resMultiToken.results.length > 0, 'Kata kunci dua token harus menghasilkan paling sedikit 1 hasil');
-assert.ok(
-  resMultiToken.results.map(r => r.row).indexOf(12) !== -1,
-  'Urutan kata "6205 bearing" harus tetap menemukan Baris 12. Dapat: ' + resMultiToken.results.map(r => r.row).join(',')
-);
+assert.ok(resMultiToken.results.length > 0, 'Dua token harus menghasilkan hasil');
+assert.ok(resMultiToken.results.map(r => r.row).indexOf(12) !== -1,
+  'Urutan "6205 bearing" harus menemukan Baris 12. Dapat: ' + resMultiToken.results.map(r => r.row).join(','));
 console.log('✓ Test 15 Passed: urutan kata bebas ("6205 bearing" ketemu Baris 12)');
 
 // ---------------------------------------------------------------------------
@@ -479,42 +436,133 @@ console.log('✓ Test 15 Passed: urutan kata bebas ("6205 bearing" ketemu Baris 
 // ---------------------------------------------------------------------------
 const dangerous = 'a</script><b>&"x';
 const escaped = sandbox.safeJsonForScript_(dangerous);
-assert.ok(escaped.indexOf('</script') === -1, 'Hasil harus tidak mengandung </script> mentah');
-assert.ok(escaped.indexOf('\\u003c') !== -1, 'Karakter < harus di-escape jadi \\u003c');
-assert.strictEqual(JSON.parse(escaped), dangerous, 'Nilai setelah di-parse harus sama dengan aslinya');
+assert.ok(escaped.indexOf('</script') === -1, 'Hasil tidak boleh mengandung </script> mentah');
+assert.ok(escaped.indexOf('\\u003c') !== -1, 'Karakter < harus jadi \\u003c');
+assert.strictEqual(JSON.parse(escaped), dangerous, 'Nilai setelah parse harus sama');
 assert.strictEqual(sandbox.safeJsonForScript_(null), 'null');
-console.log('✓ Test 16 Passed: safeJsonForScript_ meng-escape </script>, &, <, > dengan benar');
+console.log('✓ Test 16 Passed: safeJsonForScript_ meng-escape </script>, &, <, >');
 
 // ---------------------------------------------------------------------------
-// Test 17: cache grid — pemanggilan kedua memakai cache (tidak baca sheet lagi),
-// dan clearSearchBarCache_ membuang cache sehingga data dibaca ulang.
+// Test 17: CACHE BENAR-BENAR DIPAKAI (bug lama: payload >100KB sehingga put
+// selalu ditolak dan setiap ketikan membaca ulang sheet).
+// Dengan dataset besar, ketikan kedua WAJIB tidak membaca sheet lagi.
 // ---------------------------------------------------------------------------
-const cacheStore = sandbox.CacheService.getScriptCache();
-let readCount = 0;
-const originalGetRange = mock.sheet.getRange;
-mock.sheet.getRange = function (a, b, c, d) {
-  if (typeof a === 'number') readCount++;
-  return originalGetRange(a, b, c, d);
-};
+{
+  // Dataset besar: 900 baris x 28 kolom
+  const bigCols = TOTAL_COLS;
+  const bigGrid = blankRows(9);
+  bigGrid[7] = headerRow8.slice();
+  const SPEK = ['Connector Housing Harting', 'Skun Fork KSP SNB', 'Bearing 6205 C3',
+    'Bearing 6206 C3', 'Kipas Fan 5x5cm 24V', 'Autosol Pasta 100gr', 'LED Hijau 5mm'];
+  for (let i = 0; i < 900; i++) {
+    const row = new Array(bigCols).fill('');
+    row[1] = '12/01/2026';
+    row[2] = String(1 + Math.floor(i / 3)).padStart(3, '0') + '/PPO/LF/IX/2026';
+    row[3] = (i % 3) + 1;
+    row[4] = 'KODE-' + (1000 + i);
+    row[5] = SPEK[i % SPEK.length] + ' varian ' + i;
+    row[6] = 'WBS-' + (1000 + (i % 50));
+    row[7] = 'Proyek ' + (i % 5);
+    row[9] = 'TS-' + (i % 7);
+    row[13] = 'SN-' + (100000 + i);
+    row[14] = ['Aang', 'Budi', 'Citra'][i % 3];
+    row[18] = ['Sutrisno', 'Wawan', 'Bagus'][i % 3];
+    row[22] = ['Antri', 'Jalan', 'Tiba', 'Diterima'][i % 4];
+    row[23] = 'https://drive.google.com/file/d/1B' + i + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAA/view';
+    row[24] = 'https://drive.google.com/file/d/1T' + i + 'BBBBBBBBBBBBBBBBBBBBBBBBBBBB/view';
+    row[25] = 'https://maps.google.com/?q=-7.6' + (i % 9) + ',111.5' + (i % 9);
+    row[26] = ['Budi', 'Aang'][i % 2];
+    row[27] = 'https://drive.google.com/file/d/1D' + i + 'CCCCCCCCCCCCCCCCCCCCCCCCCCCC/view';
+    bigGrid.push(row);
+  }
+  const bigMock = buildMockSheet('Lf Monitor', bigGrid, { lastRow: bigGrid.length, lastColumn: bigCols });
+  const bigCache = makeCacheService();
+  const bigSandbox = makeSandbox(bigMock.sheet, bigCache, {});
 
-readCount = 0;
-sandbox.clearSearchBarCache_();
-// Kosongkan cache secara menyeluruh agar test ini mulai dari kondisi bersih
-sandbox.CacheService._store = {};
-sandbox.searchKpmRows('bearing', 40);
-const firstReads = readCount;
-assert.ok(firstReads >= 1, 'Panggilan pertama harus membaca sheet');
+  // Ketikan pertama: harus baca sheet + tulis cache
+  bigMock.state.rangeReads = 0;
+  bigCache.reset();
+  const r1 = bigSandbox.searchKpmRows('bearing 6205', 60);
+  const reads1 = bigMock.state.rangeReads;
+  assert.ok(reads1 >= 1, 'Ketikan pertama harus membaca sheet');
+  assert.ok(bigCache.stats.puts > 0, 'Ketikan pertama harus menulis cache');
+  assert.strictEqual(bigCache.stats.rejected, 0,
+    'TIDAK boleh ada cache yang ditolak karena >100KB (chunking harus mencegahnya)');
+  assert.ok(bigCache.keys().length > 1, 'Cache harus dipecah jadi beberapa potongan');
 
-readCount = 0;
-const cachedRes = sandbox.searchKpmRows('bearing', 40);
-assert.strictEqual(readCount, 0, 'Panggilan kedua harus memakai cache tanpa membaca sheet, dapat ' + readCount + ' read');
-assert.deepStrictEqual(cachedRes.results.map((r) => r.row), res.results.map((r) => r.row), 'Hasil dari cache harus identik');
+  // Ketikan kedua: TIDAK boleh membaca sheet sama sekali
+  bigMock.state.rangeReads = 0;
+  const r2 = bigSandbox.searchKpmRows('autosol', 60);
+  assert.strictEqual(bigMock.state.rangeReads, 0,
+    'Ketikan kedua harus pakai cache (0 read), dapat ' + bigMock.state.rangeReads);
+  assert.ok(r2.results.length > 0, 'Hasil dari cache harus tetap benar');
+  assert.deepStrictEqual(
+    bigSandbox.searchKpmRows('bearing 6205', 60).results.map(r => r.row),
+    r1.results.map(r => r.row),
+    'Hasil dari cache harus identik dengan hasil baca langsung'
+  );
 
-sandbox.clearSearchBarCache_();
-readCount = 0;
-sandbox.searchKpmRows('bearing', 40);
-assert.ok(readCount >= 1, 'Setelah cache dibersihkan, sheet harus dibaca ulang');
-console.log(`✓ Test 17 Passed: cache grid aktif (panggilan ke-2 = 0 read) dan clearSearchBarCache_ membatalkannya`);
+  console.log(`✓ Test 17 Passed: cache chunked AKTIF (${bigCache.keys().length} potongan, 0 rejected); ` +
+    `ketikan ke-2 = ${bigMock.state.rangeReads} sheet read`);
+}
 
 // ---------------------------------------------------------------------------
-console.log('\n✅ Semua 17 test Search Bar LULUS.\n');
+// Test 18: clearSearchBarCacheForSheet_ membuang cache
+// ---------------------------------------------------------------------------
+{
+  const smallMock = buildMockSheet('Lf Monitor', grid, { lastRow: 16, lastColumn: 28 });
+  const c = makeCacheService();
+  const sb = makeSandbox(smallMock.sheet, c, {});
+  sb.searchKpmRows('bearing', 40);
+  assert.ok(c.keys().length > 0, 'Cache harus terisi setelah pencarian');
+
+  sb.clearSearchBarCacheForSheet_(smallMock.sheet);
+  // Setelah dibersihkan, pencarian berikutnya harus membaca sheet lagi
+  smallMock.state.rangeReads = 0;
+  sb.searchKpmRows('bearing', 40);
+  assert.ok(smallMock.state.rangeReads >= 1, 'Setelah cache dibersihkan harus baca sheet lagi');
+  console.log('✓ Test 18 Passed: clearSearchBarCacheForSheet_ membuang cache dengan benar');
+}
+
+// ---------------------------------------------------------------------------
+// Test 19: indexVersion berubah saat dimensi sheet berubah (cache otomatis gugur)
+// ---------------------------------------------------------------------------
+{
+  const m1 = buildMockSheet('Lf Monitor', grid, { lastRow: 16, lastColumn: 28 });
+  const c = makeCacheService();
+  const sb1 = makeSandbox(m1.sheet, c, {});
+  const v1 = sb1.getSearchIndexVersion_(m1.sheet);
+
+  const m2 = buildMockSheet('Lf Monitor', grid, { lastRow: 20, lastColumn: 28 });
+  const sb2 = makeSandbox(m2.sheet, c, {});
+  const v2 = sb2.getSearchIndexVersion_(m2.sheet);
+
+  assert.notStrictEqual(v1, v2, 'Versi index harus berubah saat lastRow berubah');
+  assert.ok(v1.startsWith('v3_'), 'Versi harus memuat versi skema cache');
+
+  // Cache dari sheet pertama tidak boleh dipakai untuk sheet yang dimensinya beda
+  sb1.searchKpmRows('bearing', 40);
+  m2.state.rangeReads = 0;
+  sb2.searchKpmRows('bearing', 40);
+  assert.ok(m2.state.rangeReads >= 1, 'Dimensi berubah harus memaksa baca ulang, bukan pakai cache lama');
+  console.log(`✓ Test 19 Passed: indexVersion ${v1} != ${v2}, cache lama tidak dipakai salah`);
+}
+
+// ---------------------------------------------------------------------------
+// Test 20: splitIntoChunks_ tidak memotong data
+// ---------------------------------------------------------------------------
+{
+  const probe = makeSandbox(mock.sheet, makeCacheService(), {});
+  const payload = 'x'.repeat(250);
+  const parts = probe.splitIntoChunks_(payload, 100);
+  assert.strictEqual(parts.length, 3, '250 char / 100 = 3 potongan, dapat ' + parts.length);
+  assert.strictEqual(parts.join(''), payload, 'Gabungan potongan harus identik dengan aslinya');
+  for (const p of parts) assert.ok(p.length <= 100, 'Tiap potongan tidak boleh > batas');
+  // Catatan: hasil dari VM context berbeda realm, jadi bandingkan panjangnya
+  // (deepStrictEqual akan gagal karena Array.prototype berbeda antar-realm).
+  assert.strictEqual(probe.splitIntoChunks_('', 100).length, 0, 'String kosong => 0 potongan');
+  console.log('✓ Test 20 Passed: splitIntoChunks_ memecah tanpa kehilangan data');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n✅ Semua 20 test Search Bar LULUS.\n');
