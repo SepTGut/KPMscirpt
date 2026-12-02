@@ -76,8 +76,8 @@ function openSearchBar() {
     tpl.sheetNameJson = safeJsonForScript_(target.sheet.getName());
     tpl.keywordRangeJson = safeJsonForScript_(SEARCH_KEYWORD_RANGE);
     html = tpl.evaluate()
-      .setWidth(760)
-      .setHeight(640);
+      .setWidth(1120)
+      .setHeight(800);
   } catch (err) {
     Logger.log("SearchBar template error: " + err.message);
     try {

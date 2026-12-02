@@ -6,34 +6,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
   <style>
     :root {
       --primary: #1a73e8;
-      --primary-hover: #1557b0;
       --surface: #ffffff;
-      --background: #f8fafd;
-      --border: #e2e8f0;
-      --border-focus: #1a73e8;
-      --text-main: #0f172a;
-      --text-muted: #475569;
-      --text-subtle: #64748b;
-      --amber: #f59e0b;
-      --green: #188038;
-      --radius-sm: 8px;
-      --radius-md: 14px;
+      --background: #ffffff;
+      --divider: #e5e7eb;
+      --text-main: #202124;
+      --text-muted: #5f6368;
+      --text-faint: #9aa0a6;
+      --row-hover: #f5f7fa;
+      --row-active: #e8f0fe;
+      --mark-bg: #fff0b3;
       --font-mono: 'IBM Plex Mono', monospace;
     }
 
-    *, *::before, *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-    html, body {
-      height: 100%;
-    }
+    html, body { height: 100%; }
 
     body {
       font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -45,380 +36,196 @@
       -webkit-font-smoothing: antialiased;
     }
 
-    .google-bar {
-      height: 3.5px;
-      background: linear-gradient(90deg, #4285f4 0%, #ea4335 33%, #fbbc04 66%, #34a853 100%);
-      flex-shrink: 0;
-    }
-
-    /* ---------- Search header ---------- */
+    /* ---- Search input ---- */
     .search-area {
-      padding: 14px 18px 12px;
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
       flex-shrink: 0;
+      padding: 18px 22px 14px;
+      border-bottom: 1px solid var(--divider);
     }
 
     .search-box {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 10px 14px;
+      gap: 12px;
+      padding: 12px 16px;
+      border: 1.5px solid var(--divider);
+      border-radius: 10px;
       background: var(--background);
-      border: 1.5px solid var(--border);
-      border-radius: 9999px;
-      transition: border-color .15s, box-shadow .15s, background .15s;
+      transition: border-color .15s;
     }
 
     .search-box.focused {
-      border-color: var(--border-focus);
-      background: var(--surface);
-      box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.12);
+      border-color: var(--primary);
     }
 
     .search-box svg {
-      width: 18px;
-      height: 18px;
-      color: var(--text-subtle);
+      width: 20px;
+      height: 20px;
+      color: var(--text-faint);
       flex-shrink: 0;
     }
 
     #searchInput {
       flex: 1;
+      min-width: 0;
       border: none;
       outline: none;
       background: transparent;
       font-family: inherit;
-      font-size: 14px;
+      font-size: 17px;
       font-weight: 500;
       color: var(--text-main);
-      min-width: 0;
     }
 
     #searchInput::placeholder {
-      color: #94a3b8;
+      color: var(--text-faint);
       font-weight: 400;
     }
 
     .clear-btn {
       display: none;
+      flex-shrink: 0;
+      width: 26px;
+      height: 26px;
       border: none;
-      background: #e2e8f0;
+      border-radius: 50%;
+      background: #eef0f2;
       color: var(--text-muted);
-      width: 22px;
-      height: 22px;
-      border-radius: 9999px;
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 16px;
       line-height: 1;
       cursor: pointer;
-      flex-shrink: 0;
-      font-family: inherit;
     }
 
-    .clear-btn:hover {
-      background: #cbd5e1;
-    }
+    .clear-btn:hover { background: #e2e5e9; }
 
-    .meta-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-top: 9px;
-      font-size: 11px;
-      color: var(--text-subtle);
-    }
-
-    .source-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 3px 9px;
-      border-radius: 9999px;
-      background: #e8f0fe;
-      color: #174ea6;
-      font-weight: 700;
-      font-family: var(--font-mono);
-      font-size: 10px;
-      letter-spacing: .02em;
-    }
-
-    .source-tag.warn {
-      background: #fef3c7;
-      color: #92400e;
-    }
-
-    .hint-keys {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 10.5px;
-    }
-
-    kbd {
-      font-family: var(--font-mono);
-      background: #f1f5f9;
-      border: 1px solid #e2e8f0;
-      border-bottom-width: 2px;
-      border-radius: 5px;
-      padding: 1px 5px;
-      font-size: 10px;
-      color: var(--text-muted);
-    }
-
-    /* ---------- Result list ---------- */
+    /* ---- Result list ---- */
     .list-wrap {
       flex: 1;
-      overflow-y: auto;
-      padding: 8px 10px 12px;
       min-height: 0;
+      overflow-y: auto;
     }
 
-    .list-wrap::-webkit-scrollbar {
-      width: 9px;
-    }
-
+    .list-wrap::-webkit-scrollbar { width: 10px; }
     .list-wrap::-webkit-scrollbar-thumb {
-      background: #cbd5e1;
-      border-radius: 9999px;
-      border: 2px solid var(--background);
+      background: #dadce0;
+      border-radius: 10px;
+      border: 3px solid var(--background);
     }
 
     .item {
       display: flex;
-      align-items: flex-start;
-      gap: 11px;
-      padding: 9px 11px;
-      border-radius: 10px;
-      border: 1.5px solid transparent;
+      align-items: baseline;
+      gap: 14px;
+      padding: 12px 22px;
+      border-left: 3px solid transparent;
+      border-bottom: 1px solid #f1f3f4;
       cursor: pointer;
-      transition: background .12s, border-color .12s;
     }
 
-    .item + .item {
-      margin-top: 2px;
-    }
-
-    .item:hover {
-      background: #f1f5fd;
-    }
+    .item:hover { background: var(--row-hover); }
 
     .item.active {
-      background: #e8f0fe;
-      border-color: #a8c7fa;
+      background: var(--row-active);
+      border-left-color: var(--primary);
     }
 
-    .rank {
-      flex-shrink: 0;
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      background: #eef2f7;
-      color: var(--text-subtle);
-      font-family: var(--font-mono);
-      font-size: 10.5px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-top: 1px;
-    }
-
-    .item.active .rank {
-      background: var(--primary);
-      color: #fff;
-    }
-
-    .row-body {
-      flex: 1;
-      min-width: 0;
-    }
+    .row-body { flex: 1; min-width: 0; }
 
     .row-title {
-      font-size: 12.5px;
-      font-weight: 700;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.4;
       color: var(--text-main);
-      line-height: 1.35;
       word-break: break-word;
     }
 
     .row-detail {
-      font-size: 11px;
+      font-size: 12.5px;
+      font-weight: 400;
+      line-height: 1.45;
       color: var(--text-muted);
-      line-height: 1.4;
-      margin-top: 2px;
+      margin-top: 3px;
       word-break: break-word;
     }
 
-    .row-foot {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      margin-top: 4px;
-      flex-wrap: wrap;
-      font-size: 10px;
-      color: var(--text-subtle);
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      padding: 1.5px 6px;
-      border-radius: 9999px;
+    .row-num {
+      flex-shrink: 0;
       font-family: var(--font-mono);
-      font-size: 9.5px;
-      font-weight: 600;
-      background: #f1f5f9;
-      color: var(--text-muted);
+      font-size: 12px;
+      color: var(--text-faint);
     }
 
-    .badge.match-high {
-      background: #dcfce7;
-      color: #14532d;
-    }
-
-    .badge.match-mid {
-      background: #fef3c7;
-      color: #92400e;
-    }
-
-    .badge.match-low {
-      background: #f1f5f9;
-      color: var(--text-subtle);
-    }
-
-    .badge.rowref {
-      background: #e8f0fe;
-      color: #174ea6;
-    }
+    .item.active .row-num { color: var(--primary); }
 
     mark {
-      background: #fff3c4;
-      color: #7c3f00;
+      background: var(--mark-bg);
+      color: inherit;
       border-radius: 2px;
       padding: 0 1px;
       font-weight: 700;
     }
 
-    .item.active mark {
-      background: #ffd966;
-    }
-
-    /* ---------- Empty / loading states ---------- */
+    /* ---- States ---- */
     .state {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      padding: 54px 24px;
+      padding: 64px 24px;
       text-align: center;
-      color: var(--text-subtle);
+      color: var(--text-muted);
+      font-size: 14px;
+      line-height: 1.6;
     }
 
-    .state svg {
-      width: 42px;
-      height: 42px;
-      color: #cbd5e1;
-    }
-
-    .state h3 {
-      font-size: 13px;
-      font-weight: 700;
+    .state .title {
+      font-size: 15px;
+      font-weight: 600;
       color: var(--text-main);
-    }
-
-    .state p {
-      font-size: 11.5px;
-      line-height: 1.5;
-      max-width: 330px;
+      margin-bottom: 6px;
     }
 
     .state code {
       font-family: var(--font-mono);
-      background: #f1f5f9;
-      padding: 1px 5px;
+      background: #f1f3f4;
+      padding: 2px 6px;
       border-radius: 4px;
-      font-size: 10.5px;
-      color: #174ea6;
+      font-size: 12px;
     }
 
-    .spinner {
-      width: 18px;
-      height: 18px;
-      border: 2.5px solid #dbeafe;
-      border-top-color: var(--primary);
-      border-radius: 9999px;
-      animation: spin .7s linear infinite;
-    }
-
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-
-    /* ---------- Footer ---------- */
+    /* ---- Footer ---- */
     .footer {
       flex-shrink: 0;
-      border-top: 1px solid var(--border);
-      background: var(--surface);
-      padding: 7px 18px;
+      padding: 10px 22px;
+      border-top: 1px solid var(--divider);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      font-size: 10.5px;
-      color: var(--text-subtle);
+      gap: 16px;
+      font-size: 12px;
+      color: var(--text-faint);
     }
 
-    .status-text {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-    }
+    #sourceTag { font-family: var(--font-mono); }
 
-    .status-text.err {
-      color: #b91c1c;
-      font-weight: 600;
-    }
-
-    .status-text.ok {
-      color: var(--green);
-      font-weight: 600;
-    }
+    #statusText.err { color: #c5221f; }
+    #statusText.ok { color: #137333; }
   </style>
 </head>
 <body>
-  <div class="google-bar"></div>
-
   <div class="search-area">
     <div class="search-box" id="searchBox">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="11" cy="11" r="7"></circle>
         <path d="m20 20-3.5-3.5"></path>
       </svg>
-      <input type="text" id="searchInput" placeholder="Ketik kata kunci: no KPM, kode material, spesifikasi, driver, PIC..." autocomplete="off" spellcheck="false">
+      <input type="text" id="searchInput" placeholder="Cari nomor KPM, kode material, spesifikasi, driver, PIC..." autocomplete="off" spellcheck="false">
       <button class="clear-btn" id="clearBtn" title="Bersihkan">&times;</button>
     </div>
-
-    <div class="meta-row">
-      <span class="source-tag" id="sourceTag"></span>
-      <span class="hint-keys">
-        <kbd>↑</kbd><kbd>↓</kbd> pilih &middot; <kbd>Enter</kbd> buka &middot; <kbd>Esc</kbd> tutup
-      </span>
-    </div>
   </div>
 
-  <div class="list-wrap" id="listWrap">
-    <div class="state">
-      <div class="spinner"></div>
-      <p>Memuat&hellip;</p>
-    </div>
-  </div>
+  <div class="list-wrap" id="listWrap"></div>
 
   <div class="footer">
-    <span class="status-text" id="statusText">Siap</span>
+    <span id="sourceTag"></span>
+    <span id="statusText"></span>
     <span id="countText"></span>
   </div>
 
@@ -440,12 +247,12 @@
     var activeIndex = -1;
     var searchToken = 0;
     var debounceTimer = null;
-    var isSearching = false;
+    var selecting = false;
 
     // ---------- Helpers ----------
     function setStatus(text, kind) {
       statusText.textContent = text || '';
-      statusText.className = 'status-text' + (kind ? ' ' + kind : '');
+      statusText.className = kind || '';
     }
 
     function escapeHtml(str) {
@@ -457,24 +264,9 @@
         .replace(/'/g, '&#39;');
     }
 
-    // Normalisasi ringan di klien hanya untuk highlight
-    function normText(str) {
-      return String(str == null ? '' : str)
-        .toLowerCase()
-        .replace(/[\u00a0]/g, ' ')
-        .replace(/[^a-z0-9]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    }
-
-    function compactText(str) {
-      return String(str == null ? '' : str).toLowerCase().replace(/[^a-z0-9]/g, '');
-    }
-
     /**
-     * Menyorot bagian teks yang cocok dengan kata kunci.
-     * Highlight hanya diterapkan pada teks di luar tag, sehingga entity HTML
-     * (&amp;, &quot;, dsb.) tidak pernah rusak.
+     * Sorot kata kunci pada teks. Hanya segmen teks biasa yang dibungkus <mark>,
+     * sehingga tag dan entity HTML hasil escape tidak pernah rusak.
      */
     function highlight(text, keyword) {
       var safe = escapeHtml(text);
@@ -483,8 +275,6 @@
       var words = String(keyword).split(/\s+/).filter(function (w) { return w.length >= 2; });
       if (!words.length) return safe;
 
-      // Pisahkan teks menjadi segmen TAG / ENTITY vs teks biasa.
-      // Hanya teks biasa yang boleh dibungkus <mark>.
       var parts = safe.split(/(&[#a-z0-9]+;|<[^>]*>)/i);
       for (var p = 0; p < parts.length; p++) {
         if (!parts[p]) continue;
@@ -503,37 +293,21 @@
         .replace(/\u0002/g, '</mark>');
     }
 
-    function scoreClass(percent) {
-      if (percent >= 90) return 'match-high';
-      if (percent >= 60) return 'match-mid';
-      return 'match-low';
-    }
-
     // ---------- Rendering ----------
-    function renderState(iconSvg, title, message) {
+    function renderState(title, message) {
       listWrap.innerHTML =
-        '<div class="state">' + iconSvg +
-        '<h3>' + escapeHtml(title) + '</h3>' +
-        '<p>' + message + '</p>' +
+        '<div class="state">' +
+        '<div class="title">' + escapeHtml(title) + '</div>' +
+        '<div>' + message + '</div>' +
         '</div>';
     }
-
-    var ICON_EMPTY =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-      '<circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>' +
-      '<path d="M8.5 11h5"></path></svg>';
-
-    var ICON_NOKEY =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-      '<rect x="3" y="4" width="18" height="16" rx="2"></rect>' +
-      '<path d="M3 9h18M9 9v11"></path></svg>';
 
     function renderResults(keyword) {
       if (!currentResults.length) {
         renderState(
-          ICON_EMPTY,
           'Tidak ada hasil',
-          'Tidak ditemukan baris yang mirip dengan <b>' + escapeHtml(keyword) + '</b>.<br>Coba kata kunci lebih pendek, atau periksa kolom A:AB mulai baris 10.'
+          'Tidak ditemukan baris yang mirip dengan <b>' + escapeHtml(keyword) + '</b>.<br>' +
+          'Coba kata kunci yang lebih pendek.'
         );
         return;
       }
@@ -543,16 +317,11 @@
         var r = currentResults[i];
         html +=
           '<div class="item" data-index="' + i + '" data-row="' + r.row + '">' +
-            '<div class="rank">' + r.rank + '</div>' +
             '<div class="row-body">' +
               '<div class="row-title">' + highlight(r.title, keyword) + '</div>' +
               (r.detail ? '<div class="row-detail">' + highlight(r.detail, keyword) + '</div>' : '') +
-              '<div class="row-foot">' +
-                '<span class="badge ' + scoreClass(r.percent) + '">' + r.percent + '% mirip</span>' +
-                '<span class="badge rowref">Baris ' + r.row + '</span>' +
-                '<span class="badge">' + escapeHtml(r.colLabel) + '</span>' +
-              '</div>' +
             '</div>' +
+            '<span class="row-num">' + r.row + '</span>' +
           '</div>';
       }
 
@@ -567,14 +336,11 @@
     }
 
     function onClickItem(ev) {
-      var el = ev.currentTarget;
-      var idx = parseInt(el.getAttribute('data-index'), 10);
-      selectIndex(idx, true);
+      selectIndex(parseInt(ev.currentTarget.getAttribute('data-index'), 10), true);
     }
 
     function onHoverItem(ev) {
-      var idx = parseInt(ev.currentTarget.getAttribute('data-index'), 10);
-      setActive(idx, false);
+      setActive(parseInt(ev.currentTarget.getAttribute('data-index'), 10), false);
     }
 
     function setActive(idx, scrollIntoView) {
@@ -584,8 +350,7 @@
       if (idx >= items.length) idx = items.length - 1;
 
       for (var i = 0; i < items.length; i++) {
-        if (i === idx) items[i].classList.add('active');
-        else items[i].classList.remove('active');
+        items[i].classList.toggle('active', i === idx);
       }
       activeIndex = idx;
 
@@ -595,8 +360,6 @@
     }
 
     // ---------- Selection ----------
-    var selecting = false;
-
     function selectIndex(idx, closeAfter) {
       if (selecting) return;
       var r = currentResults[idx];
@@ -606,18 +369,17 @@
       setStatus('Membuka baris ' + r.row + '\u2026');
 
       google.script.run
-        .withSuccessHandler(function (res) {
+        .withSuccessHandler(function () {
           selecting = false;
-          setStatus('Dibuka: ' + (res && res.note ? res.note : ('Baris ' + r.row)), 'ok');
           if (closeAfter) {
-            setTimeout(function () {
-              try { google.script.host.close(); } catch (e) { }
-            }, 220);
+            try { google.script.host.close(); } catch (e) { }
+          } else {
+            setStatus('Baris ' + r.row + ' dibuka', 'ok');
           }
         })
         .withFailureHandler(function (err) {
           selecting = false;
-          setStatus('Gagal membuka baris: ' + (err && err.message ? err.message : err), 'err');
+          setStatus('Gagal: ' + (err && err.message ? err.message : err), 'err');
         })
         .goToSearchRow(r.row);
     }
@@ -635,47 +397,41 @@
       if (!keyword) {
         currentResults = [];
         countText.textContent = '';
-        setStatus('Kata kunci kosong');
+        setStatus('');
         renderState(
-          ICON_NOKEY,
-          'Belum ada kata kunci',
-          'Kata kunci dibaca dari sel <code>' + escapeHtml(KEYWORD_RANGE) + '</code> pada sheet <b>' + escapeHtml(SHEET_NAME) + '</b>.<br>Ketik langsung di kotak di atas untuk mencari.'
+          'Ketik kata kunci',
+          'Kata kunci awal dibaca dari sel <code>' + escapeHtml(KEYWORD_RANGE) + '</code> ' +
+          'pada sheet <b>' + escapeHtml(SHEET_NAME) + '</b>.'
         );
         return;
       }
 
       var myToken = ++searchToken;
-      if (!isSearching) {
-        isSearching = true;
-        setStatus('Mencari\u2026');
-      }
 
       var fire = function () {
         google.script.run
           .withSuccessHandler(function (res) {
             if (myToken !== searchToken) return; // hasil usang
-            isSearching = false;
             currentResults = (res && res.results) ? res.results : [];
 
             if (!currentResults.length) {
-              setStatus('Tidak ada hasil');
+              setStatus('');
               countText.textContent = '';
             } else {
-              setStatus(currentResults.length + ' hasil ditampilkan');
-              countText.textContent = 'Total ' + (res.total || currentResults.length) +
-                ' dari ' + (res.scannedRows || 0) + ' baris dipindai';
+              setStatus(currentResults.length + ' ditampilkan');
+              countText.textContent = (res.total || currentResults.length) +
+                ' dari ' + (res.scannedRows || 0) + ' baris';
             }
             renderResults(keyword);
           })
           .withFailureHandler(function (err) {
             if (myToken !== searchToken) return;
-            isSearching = false;
             currentResults = [];
             countText.textContent = '';
-            setStatus('Pencarian gagal: ' + (err && err.message ? err.message : err), 'err');
-            renderState(ICON_EMPTY, 'Pencarian gagal', escapeHtml(err && err.message ? err.message : String(err)));
+            setStatus('Pencarian gagal', 'err');
+            renderState('Pencarian gagal', escapeHtml(err && err.message ? err.message : String(err)));
           })
-          .searchKpmRows(keyword, 40);
+          .searchKpmRows(keyword, 60);
       };
 
       if (immediate) fire();
@@ -683,34 +439,21 @@
     }
 
     // ---------- Events ----------
-    input.addEventListener('focus', function () {
-      searchBox.classList.add('focused');
-    });
-
-    input.addEventListener('blur', function () {
-      searchBox.classList.remove('focused');
-    });
-
-    input.addEventListener('input', function () {
-      runSearch(false);
-    });
+    input.addEventListener('focus', function () { searchBox.classList.add('focused'); });
+    input.addEventListener('blur', function () { searchBox.classList.remove('focused'); });
+    input.addEventListener('input', function () { runSearch(false); });
 
     input.addEventListener('keydown', function (ev) {
       if (ev.key === 'ArrowDown') {
         ev.preventDefault();
-        if (!currentResults.length) return;
-        setActive(activeIndex < 0 ? 0 : activeIndex + 1, true);
+        if (currentResults.length) setActive(activeIndex < 0 ? 0 : activeIndex + 1, true);
       } else if (ev.key === 'ArrowUp') {
         ev.preventDefault();
-        if (!currentResults.length) return;
-        setActive(activeIndex <= 0 ? 0 : activeIndex - 1, true);
+        if (currentResults.length) setActive(activeIndex <= 0 ? 0 : activeIndex - 1, true);
       } else if (ev.key === 'Enter') {
         ev.preventDefault();
-        if (!currentResults.length) {
-          runSearch(true);
-          return;
-        }
-        selectIndex(activeIndex < 0 ? 0 : activeIndex, true);
+        if (!currentResults.length) runSearch(true);
+        else selectIndex(activeIndex < 0 ? 0 : activeIndex, true);
       } else if (ev.key === 'Escape') {
         ev.preventDefault();
         try { google.script.host.close(); } catch (e) { }
@@ -726,10 +469,6 @@
     // ---------- Boot ----------
     (function init() {
       sourceTag.textContent = KEYWORD_RANGE;
-      if (!INITIAL_KEYWORD) {
-        sourceTag.classList.add('warn');
-        sourceTag.title = 'Sel ' + KEYWORD_RANGE + ' masih kosong';
-      }
       input.value = INITIAL_KEYWORD || '';
       input.focus();
       runSearch(true);

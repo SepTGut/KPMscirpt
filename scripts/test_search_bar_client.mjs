@@ -87,7 +87,6 @@ function getFn(name) {
 
 const escapeHtml = getFn('escapeHtml');
 const highlight = getFn('highlight');
-const scoreClass = getFn('scoreClass');
 
 // ---------------------------------------------------------------------------
 // Test 1: escapeHtml menetralkan semua karakter berbahaya
@@ -154,22 +153,11 @@ assert.ok(h7.indexOf('<mark>.*</mark>') !== -1, 'Titik-bintang literal: ' + h7);
 console.log('✓ Test 7 Passed: karakter regex spesial diperlakukan literal (tidak jadi ReDoS)');
 
 // ---------------------------------------------------------------------------
-// Test 8: scoreClass pemetaan ambang
-// ---------------------------------------------------------------------------
-assert.strictEqual(scoreClass(100), 'match-high');
-assert.strictEqual(scoreClass(90), 'match-high');
-assert.strictEqual(scoreClass(89), 'match-mid');
-assert.strictEqual(scoreClass(60), 'match-mid');
-assert.strictEqual(scoreClass(59), 'match-low');
-assert.strictEqual(scoreClass(0), 'match-low');
-console.log('✓ Test 8 Passed: scoreClass >=90 high, >=60 mid, sisanya low');
-
-// ---------------------------------------------------------------------------
-// Test 9: init() memakai keyword terekstrak & tidak error saat keyword kosong
+// Test 8: init() memakai keyword terekstrak & tidak error saat keyword kosong
 // ---------------------------------------------------------------------------
 assert.ok(els.searchInput, 'Input search harus ada');
 assert.strictEqual(typeof els.searchInput.value, 'string', 'input.value harus string setelah init');
-console.log(`✓ Test 9 Passed: init berjalan tanpa error (input.value = "${els.searchInput.value}")`);
+console.log(`✓ Test 8 Passed: init berjalan tanpa error (input.value = "${els.searchInput.value}")`);
 
 // ---------------------------------------------------------------------------
-console.log('\n✅ Semua 9 test logika klien Search Bar LULUS.\n');
+console.log('\n✅ Semua 8 test logika klien Search Bar LULUS.\n');
