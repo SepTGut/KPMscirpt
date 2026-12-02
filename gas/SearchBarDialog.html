@@ -264,7 +264,14 @@
     var REUSE_MS = 1000;
     var MAX_CACHE_ENTRIES = 40;
 
-    function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+    function nowMs() {
+      // Akses lewat window agar tidak bergantung pada `performance` sebagai
+      // variabel global (tidak selalu ada, mis. di lingkungan non-browser).
+      if (window && window.performance && typeof window.performance.now === 'function') {
+        return window.performance.now();
+      }
+      return Date.now();
+    }
 
     function cacheKeyFor(q) { return (INDEX_VERSION || '') + '|' + q; }
 

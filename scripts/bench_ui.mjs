@@ -252,7 +252,7 @@ const browser = await puppeteer.launch({
 });
 
 console.log('='.repeat(78));
-console.log('BENCHMARK UI — 4 skenario nyata (Chrome headless, 1120x800)');
+console.log(`BENCHMARK UI — ${SCENARIOS.length} skenario nyata (Chrome headless, 1120x800)`);
 console.log(`google.script.run di-stub: ${ROUND_TRIP}ms per round-trip`);
 console.log('='.repeat(78));
 
