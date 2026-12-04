@@ -94,8 +94,24 @@ function getApiTokens() {
 }
 
 var USERS_SHEET_NAME = "Users";
-var KPM_WEB_BASE_URL = "https://lnfd.vercel.app/kpm";
 var ST_SECRET_MASTER_TOKEN = "st_master_access_99x";
+
+/**
+ * Base URL portal web untuk QR login pengguna, mis. "https://situs/kpm".
+ * Diturunkan dari getWebAppBaseUrl() agar domain bisa diganti lewat Script
+ * Property WEB_APP_BASE_URL tanpa menyentuh kode.
+ * @return {string}
+ */
+function getKpmWebBaseUrl_() {
+  if (typeof getWebAppBaseUrl === "function") {
+    try {
+      return getWebAppBaseUrl() + "/kpm";
+    } catch (e) {
+      Logger.log("getKpmWebBaseUrl_ note: " + e.message);
+    }
+  }
+  return "https://lnfd.vercel.app/kpm";
+}
 
 /**
  * Initializes and formats the Users sheet in spreadsheet if not exists.
@@ -244,7 +260,7 @@ function getUsersForQrPrint() {
       continue;
     }
 
-    var loginUrl = KPM_WEB_BASE_URL + "?qrAuth=" + encodeURIComponent(uQrToken);
+    var loginUrl = getKpmWebBaseUrl_() + "?qrAuth=" + encodeURIComponent(uQrToken);
     var qrImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=" + encodeURIComponent(loginUrl);
 
     list.push({
@@ -306,7 +322,7 @@ function getUsersList(isIT) {
       continue;
     }
 
-    var loginUrl = KPM_WEB_BASE_URL + "?qrAuth=" + encodeURIComponent(uQrToken);
+    var loginUrl = getKpmWebBaseUrl_() + "?qrAuth=" + encodeURIComponent(uQrToken);
     var qrImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" + encodeURIComponent(loginUrl);
 
     list.push({

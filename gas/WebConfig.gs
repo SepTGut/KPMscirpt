@@ -38,8 +38,74 @@ var WEB_CONFIG = {
   LOG_KEDATANGAN_IMPORTRANGE_FORMULA: '=IMPORTRANGE("https://docs.google.com/spreadsheets/d/1NJZ6D9KuPiaEpC8qey1fn2rrZivHnNLlMGurpGX87yk/edit"; "\'Kedatangan Log 2026\'!A:N")',
   // Tokens must be configured in Apps Script Script Properties.
   DEFAULT_ADMIN_TOKEN: "",
-  DEFAULT_DRIVER_TOKEN: ""
+  DEFAULT_DRIVER_TOKEN: "",
+  // URL publik web portal. Dipakai untuk membangun short link & QR code yang
+  // dicetak fisik, jadi nilainya HARUS mengarah ke situs yang benar-benar hidup.
+  //
+  // Nilai ini bisa di-override tanpa mengubah kode lewat Script Property
+  // WEB_APP_BASE_URL — penting saat situs dipindahkan, di-rehost, atau
+  // sementara dimatikan. Lihat getWebAppBaseUrl() di bawah.
+  DEFAULT_WEB_APP_BASE_URL: "https://lnfd.vercel.app"
 };
+
+// ============================================
+// 0. WEB APP BASE URL RESOLVER
+// ============================================
+
+/**
+ * Mengembalikan base URL web portal tanpa trailing slash.
+ *
+ * Urutan prioritas:
+ *   1. Script Property WEB_APP_BASE_URL (bisa diubah dari Project Settings
+ *      tanpa menyentuh kode) — dipakai saat domain berubah / rehost.
+ *   2. WEB_CONFIG.DEFAULT_WEB_APP_BASE_URL (nilai bawaan di kode).
+ *
+ * Kenapa ini penting: URL ini tertanam di QR code yang DICETAK FISIK. Bila
+ * situs dipindahkan dan nilai ini tidak ikut diperbarui, setiap KPM yang
+ * dicetak akan menghasilkan QR yang tidak bisa dipindai.
+ *
+ * @return {string} mis. "https://lnfd.vercel.app" (tanpa slash di akhir)
+ */
+function getWebAppBaseUrl() {
+  var base = "";
+  try {
+    var prop = PropertiesService.getScriptProperties().getProperty("WEB_APP_BASE_URL");
+    if (prop && String(prop).trim()) {
+      base = String(prop).trim();
+    }
+  } catch (e) {
+    Logger.log("getWebAppBaseUrl note: " + e.message);
+  }
+
+  if (!base) {
+    base = (typeof WEB_CONFIG !== "undefined" && WEB_CONFIG.DEFAULT_WEB_APP_BASE_URL)
+      ? WEB_CONFIG.DEFAULT_WEB_APP_BASE_URL
+      : "https://lnfd.vercel.app";
+  }
+
+  // Normalisasi: buang spasi dan semua trailing slash agar penggabungan path aman.
+  return String(base).trim().replace(/\/+$/, "");
+}
+
+/**
+ * Menyimpan base URL web portal ke Script Properties.
+ * Jalankan manual dari editor setelah situs di-rehost ke domain baru.
+ *
+ * @param {string} url URL baru, mis. "https://kpm.contoh.com"
+ * @return {string} nilai yang tersimpan
+ */
+function setWebAppBaseUrl(url) {
+  var clean = String(url || "").trim().replace(/\/+$/, "");
+  if (!clean) {
+    throw new Error("URL tidak boleh kosong.");
+  }
+  if (!/^https?:\/\//i.test(clean)) {
+    throw new Error("URL harus diawali http:// atau https://");
+  }
+  PropertiesService.getScriptProperties().setProperty("WEB_APP_BASE_URL", clean);
+  Logger.log("WEB_APP_BASE_URL diset ke: " + clean);
+  return clean;
+}
 
 // ============================================
 // 1. STATE MACHINE & STATUS DEFINITIONS

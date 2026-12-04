@@ -936,7 +936,10 @@ function printKpmM() {
     Logger.log("createShortRecipientLink notice: " + shortErr.message);
   }
   if (!shortRecipientUrl) {
-    shortRecipientUrl = "https://lnfd.vercel.app/kpm/confirm?kpm=" + encodeURIComponent(headerInfo.noRefKpp);
+    // Fallback bila ShortLink.gs tidak tersedia. Base URL mengikuti konfigurasi
+    // agar QR yang dicetak tidak mengarah ke domain yang sudah tidak aktif.
+    var webBase = (typeof getWebAppBaseUrl === "function") ? getWebAppBaseUrl() : "https://lnfd.vercel.app";
+    shortRecipientUrl = webBase + "/kpm/confirm?kpm=" + encodeURIComponent(headerInfo.noRefKpp);
   }
 
   var securityUrl = "";
@@ -948,7 +951,8 @@ function printKpmM() {
     Logger.log("createShortSecurityLink notice: " + secErr.message);
   }
   if (!securityUrl) {
-    securityUrl = "https://lnfd.vercel.app/kpm/gate?kpm=" + encodeURIComponent(headerInfo.noRefKpp);
+    var webBase2 = (typeof getWebAppBaseUrl === "function") ? getWebAppBaseUrl() : "https://lnfd.vercel.app";
+    securityUrl = webBase2 + "/kpm/gate?kpm=" + encodeURIComponent(headerInfo.noRefKpp);
   }
 
   var cleanShortUrl = (typeof stripProtocol === "function") ? stripProtocol(shortRecipientUrl) : shortRecipientUrl.replace(/^https?:\/\//i, "");

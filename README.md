@@ -16,7 +16,7 @@
   Real-time Fleet Radar • Strict State Machine • Google Sheets Cloud Database • Hybrid Web & Mobile Native Architecture
 </p>
 
-[🌐 Live Web Portal](https://lnfd.vercel.app) • [📱 Download Driver APK](https://github.com/SepTGut/KPMscirpt/releases) • [📇 Akses Kartu QR](assets/qr-codes/print_qr_codes.html)
+[🌐 Live Web Portal](https://lnfd.vercel.app) ⚠️ *dinonaktifkan — lihat [panduan rehost](docs/REHOST_WEB.md)* • [📱 Download Driver APK](https://github.com/SepTGut/KPMscirpt/releases) • [📇 Akses Kartu QR](assets/qr-codes/print_qr_codes.html)
 
 </div>
 
@@ -303,6 +303,11 @@ npm run deploy:vercel
 ```
 
 Production URL: 👉 **[https://lnfd.vercel.app](https://lnfd.vercel.app)**
+
+> [!WARNING]
+> **Situs sedang dinonaktifkan** (sejak 2026-12-04, HTTP 404). Project Vercel, env var, dan backend GAS tetap utuh. Untuk menghidupkan kembali, ikuti **[`docs/REHOST_WEB.md`](docs/REHOST_WEB.md)**.
+>
+> Bila rehost ke domain berbeda, wajib perbarui Script Property `WEB_APP_BASE_URL` di Apps Script — kalau tidak, QR pada dokumen KPM yang dicetak akan mengarah ke domain mati.
 
 ### 3. Deploy Backend Google Apps Script
 

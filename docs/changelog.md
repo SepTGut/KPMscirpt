@@ -26,6 +26,36 @@ Dokumentasi historis lengkap mengenai evolusi arsitektur, refaktorisasi kode, pe
 
 ### [Unreleased] - 2026-12-04
 
+#### 🔌 Web Portal Dinonaktifkan & URL Bisa Dikonfigurasi
+
+- **Status:** deployment produksi Vercel dihapus. `https://lnfd.vercel.app`
+  mengembalikan **HTTP 404**. Project `linefeeding`, seluruh env var, kode
+  sumber, dan backend Google Apps Script (@116) **tetap utuh dan hidup**.
+  Panduan menghidupkan kembali: [`docs/REHOST_WEB.md`](REHOST_WEB.md).
+- **Kenapa perlu perubahan kode sebelum menurunkan:** tiga modul menulis URL
+  `lnfd.vercel.app` secara *hardcoded*, dan URL itu tertanam di **QR code yang
+  dicetak fisik**. Tanpa perbaikan ini, setiap KPM yang dicetak selama situs
+  mati akan menghasilkan QR yang tidak bisa dipindai.
+- **URL web kini bisa dikonfigurasi tanpa mengubah kode**:
+  - `getWebAppBaseUrl()` di [`WebConfig.gs`](../gas/WebConfig.gs) membaca
+    Script Property `WEB_APP_BASE_URL`, dengan fallback ke
+    `WEB_CONFIG.DEFAULT_WEB_APP_BASE_URL`.
+  - `setWebAppBaseUrl(url)` untuk mengubahnya dari editor, lengkap dengan
+    validasi skema `http(s)` dan normalisasi trailing slash.
+  - Dipakai oleh [`ShortLink.gs`](../gas/ShortLink.gs) (short link `/r/…` dan
+    `/s/…`), [`Auth.gs`](../gas/Auth.gs) (QR login kartu ID), dan
+    [`KPMn.gs`](../gas/KPMn.gs) (QR fallback saat cetak KPM).
+  - Variabel lama `WEB_APP_BASE_URL` (ShortLink.gs) dan `KPM_WEB_BASE_URL`
+    (Auth.gs) dihapus; diganti resolver, menyisakan konstanta fallback saja.
+- **Backup terverifikasi:** 14 aset situs live (HTML + 11 JS chunk + 3 CSS,
+  662 KB) diunduh ke `scratch/vercel-backup-2026-12-04/` dan diverifikasi
+  **identik byte-per-byte** (SHA-256) dengan hasil `npm run build` lokal.
+- **Pengujian:** `scripts/test_web_base_url.mjs` (7 test) — default, override
+  via property, normalisasi trailing slash, property kosong, pemakaian di
+  ShortLink & Auth, serta validasi `setWebAppBaseUrl()`.
+
+---
+
 #### ⚡ Optimasi Kecepatan Pencarian (Search Bar v4)
 
 Tiga perbaikan berurutan, dari yang paling mendesak. Semuanya berangkat dari

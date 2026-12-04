@@ -8,7 +8,26 @@
 // 3. Redundancy: Local spreadsheet sheet "ShortLinks" for offline/cold fallback.
 
 var SHORTLINKS_SHEET_NAME = "ShortLinks";
-var WEB_APP_BASE_URL = "https://lnfd.vercel.app";
+
+// DEPRECATED: nilai tetap ini hanya jaring pengaman terakhir.
+// Sumber kebenaran adalah getWebAppBaseUrl() di WebConfig.gs, yang membaca
+// Script Property WEB_APP_BASE_URL sehingga domain bisa diganti tanpa edit kode.
+var WEB_APP_BASE_URL_FALLBACK = "https://lnfd.vercel.app";
+
+/**
+ * Base URL web portal yang sedang aktif (lihat getWebAppBaseUrl di WebConfig.gs).
+ * @return {string}
+ */
+function getShortLinkBaseUrl_() {
+  if (typeof getWebAppBaseUrl === "function") {
+    try {
+      return getWebAppBaseUrl();
+    } catch (e) {
+      Logger.log("getShortLinkBaseUrl_ note: " + e.message);
+    }
+  }
+  return WEB_APP_BASE_URL_FALLBACK;
+}
 
 /**
  * Creates or retrieves a compact short URL for a given KPM number.
@@ -16,7 +35,7 @@ var WEB_APP_BASE_URL = "https://lnfd.vercel.app";
  */
 function createShortRecipientLink(nomorKPM) {
   if (!nomorKPM || String(nomorKPM).trim() === "") {
-    return WEB_APP_BASE_URL + "/kpm/confirm";
+    return getShortLinkBaseUrl_() + "/kpm/confirm";
   }
 
   var rawKpm = String(nomorKPM).trim();
@@ -65,7 +84,7 @@ function createShortRecipientLink(nomorKPM) {
     Logger.log("Sheet short link write notice: " + sheetErr.message);
   }
 
-  return WEB_APP_BASE_URL + "/r/" + shortId;
+  return getShortLinkBaseUrl_() + "/r/" + shortId;
 }
 
 /**
@@ -74,7 +93,7 @@ function createShortRecipientLink(nomorKPM) {
  */
 function createShortSecurityLink(nomorKPM) {
   if (!nomorKPM || String(nomorKPM).trim() === "") {
-    return WEB_APP_BASE_URL + "/kpm/gate";
+    return getShortLinkBaseUrl_() + "/kpm/gate";
   }
 
   var rawKpm = String(nomorKPM).trim();
@@ -118,7 +137,7 @@ function createShortSecurityLink(nomorKPM) {
     Logger.log("Sheet security short link write notice: " + sheetErr.message);
   }
 
-  return WEB_APP_BASE_URL + "/s/" + shortId;
+  return getShortLinkBaseUrl_() + "/s/" + shortId;
 }
 
 /**
