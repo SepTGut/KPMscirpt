@@ -46,6 +46,7 @@ pnpm-debug.log*
 # Local Graphify artifacts
 .graphify-venv/
 .graphify-staged/
+.graphify_uncached.txt
 graphify-out/
 
 # Local session context
