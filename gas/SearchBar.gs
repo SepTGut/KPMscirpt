@@ -541,12 +541,28 @@ function resolveSearchMonthScope_(index, sheet) {
   }
 
   // Bulan yang sedang dilipat (bila fitur RowFilter tersedia).
+  // PENTING: bisa ada BEBERAPA bulan terlipat sekaligus (lipatan menumpuk),
+  // jadi pakai getCollapsedMonths() yang mengembalikan seluruh tumpukan —
+  // bukan _loadCollapsedState_() yang hanya memberi lapisan teratas.
   var collapsed = {};
-  if (sheet && typeof _loadCollapsedState_ === 'function') {
+  if (sheet) {
     try {
-      var state = _loadCollapsedState_(sheet);
-      if (state && state.year && state.month) {
-        collapsed[state.year * 12 + (state.month - 1)] = 1;
+      var collapsedList = [];
+      if (typeof getCollapsedMonths === 'function') {
+        collapsedList = getCollapsedMonths(sheet);
+      } else if (typeof _loadCollapsedState_ === 'function') {
+        // Fallback untuk versi lama: hanya satu bulan.
+        var single = _loadCollapsedState_(sheet);
+        if (single && single.year && single.month) {
+          collapsedList = [{
+            year: single.year,
+            month: single.month,
+            key: single.year * 12 + (single.month - 1)
+          }];
+        }
+      }
+      for (var ci = 0; ci < collapsedList.length; ci++) {
+        collapsed[collapsedList[ci].key] = 1;
       }
     } catch (e) {
       Logger.log('resolveSearchMonthScope_ collapsed note: ' + e.message);

@@ -182,17 +182,20 @@ console.log('\n=== Test partisi scope Search Bar (per bulan) ===\n');
 
   const index = sandbox.buildSearchIndex_(sheet, START_ROW + grid.length - 1, TOTAL_COLS);
 
-  // Lipat Januari 2026 (bulan TERTUA) memakai fitur RowFilter asli.
+  // Lipat Januari 2026 (bulan TERTUA) memakai format state tumpukan (v2).
   const jan = index.months[index.months.length - 1];
   docProps.set('COLLAPSED_MONTH_RANGES_V1', JSON.stringify({
+    version: 2,
     sheetId: sheet.getSheetId(),
     sheetName: 'Lf Monitor',
-    year: Math.floor(jan / 12),
-    month: (jan % 12) + 1,
-    label: 'Januari 2026',
-    ranges: [[10, 2]],
-    rowCount: 2,
-    lastRowSnapshot: START_ROW + grid.length - 1,
+    stack: [{
+      year: Math.floor(jan / 12),
+      month: (jan % 12) + 1,
+      label: 'Januari 2026',
+      ranges: [[10, 2]],
+      rowCount: 2,
+      lastRowSnapshot: START_ROW + grid.length - 1,
+    }],
   }));
 
   const scope = sandbox.resolveSearchMonthScope_(index, sheet);
@@ -205,6 +208,46 @@ console.log('\n=== Test partisi scope Search Bar (per bulan) ===\n');
     'Bulan yang dilipat harus tercatat sebagai excluded'
   );
   ok('Test 2: bulan yang di-collapse otomatis keluar dari scope pencarian');
+}
+
+// ---------------------------------------------------------------------------
+// Test 2b: BEBERAPA bulan dilipat (tumpukan) -> semuanya keluar dari scope
+// ---------------------------------------------------------------------------
+{
+  const grid = buildGrid({ rowsPerMonth: 2 });
+  const sheet = makeSheet(grid);
+  const { sandbox, docProps } = makeSandbox({ sheet });
+
+  const index = sandbox.buildSearchIndex_(sheet, START_ROW + grid.length - 1, TOTAL_COLS);
+
+  // Lipat dua bulan tertua sekaligus (simulasi dua kali collapseOldestMonth).
+  const monthsAsc = index.months.slice().reverse(); // tertua dulu
+  const a = monthsAsc[0];
+  const b = monthsAsc[1];
+  docProps.set('COLLAPSED_MONTH_RANGES_V1', JSON.stringify({
+    version: 2,
+    sheetId: sheet.getSheetId(),
+    sheetName: 'Lf Monitor',
+    stack: [
+      { year: Math.floor(a / 12), month: (a % 12) + 1, label: 'A', ranges: [[10, 2]], rowCount: 2 },
+      { year: Math.floor(b / 12), month: (b % 12) + 1, label: 'B', ranges: [[14, 2]], rowCount: 2 },
+    ],
+  }));
+
+  const scope = sandbox.resolveSearchMonthScope_(index, sheet);
+  const scopeArr = JSON.parse(JSON.stringify(scope.scopeMonths));
+  const excludedArr = JSON.parse(JSON.stringify(scope.excluded));
+
+  assert.ok(scopeArr.indexOf(a) === -1, 'Bulan terlipat pertama harus keluar dari scope');
+  assert.ok(scopeArr.indexOf(b) === -1, 'Bulan terlipat kedua harus keluar dari scope');
+  assert.ok(excludedArr.indexOf(a) !== -1, 'Bulan pertama harus tercatat excluded');
+  assert.ok(excludedArr.indexOf(b) !== -1, 'Bulan kedua harus tercatat excluded');
+
+  // getCollapsedMonths() harus mengembalikan keduanya
+  const collapsedMonths = sandbox.getCollapsedMonths(sheet);
+  assert.strictEqual(collapsedMonths.length, 2,
+    'getCollapsedMonths() harus mengembalikan seluruh tumpukan, dapat ' + collapsedMonths.length);
+  ok('Test 2b: beberapa bulan terlipat (tumpukan) semuanya keluar dari scope');
 }
 
 // ---------------------------------------------------------------------------
@@ -241,14 +284,17 @@ console.log('\n=== Test partisi scope Search Bar (per bulan) ===\n');
   assert.strictEqual(scope.hasPartition, false, 'Tanpa months => hasPartition false (kirim semua)');
   assert.strictEqual(scope.scopeMonths.length, 0, 'Tanpa months => scope kosong = jangan partisi');
 
-  // Kasus semua dilipat: paksa dengan state yang menandai satu-satunya bulan.
+  // Kasus semua dilipat: paksa dengan state tumpukan yang menandai satu-satunya bulan.
   const single = sandbox.buildSearchIndex_(sheet, START_ROW + 3, TOTAL_COLS); // hanya 1 bulan
   const onlyMonth = single.months[0];
   const props2 = new Map();
   props2.set('COLLAPSED_MONTH_RANGES_V1', JSON.stringify({
+    version: 2,
     sheetId: sheet.getSheetId(), sheetName: 'Lf Monitor',
-    year: Math.floor(onlyMonth / 12), month: (onlyMonth % 12) + 1,
-    label: 'X', ranges: [[10, 2]], rowCount: 2, lastRowSnapshot: 12,
+    stack: [{
+      year: Math.floor(onlyMonth / 12), month: (onlyMonth % 12) + 1,
+      label: 'X', ranges: [[10, 2]], rowCount: 2, lastRowSnapshot: 12,
+    }],
   }));
   const sb2 = makeSandbox({ sheet, docProps: props2 }).sandbox;
   const scope2 = sb2.resolveSearchMonthScope_(single, sheet);

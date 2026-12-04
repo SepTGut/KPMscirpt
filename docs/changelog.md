@@ -132,6 +132,12 @@ optimasi algoritma skoring tidak akan berarti — yang menentukan adalah
   - `collapseOldestMonth()` menyembunyikan seluruh baris data milik **satu bulan tertua** pada sheet monitor, ditentukan otomatis dari kolom B (`POST DATE`).
   - `expandCollapsedMonth()` adalah kebalikannya (*undo*): membuka kembali **tepat** rentang baris yang tadi disembunyikan.
   - Keduanya dipanggil manual dari Apps Script Editor. Tidak ada item menu dan tidak ada action API baru — fitur murni operasi tampilan spreadsheet.
+- **Lipatan Bertumpuk (Stack)**:
+  - `collapseOldestMonth()` **boleh dipanggil berkali-kali**; setiap panggilan melipat satu bulan berikutnya yang belum terlipat. Bulan yang sudah dilipat dilewati, sehingga selalu ada kemajuan.
+  - `expandCollapsedMonth()` membuka **satu** bulan per panggilan, yaitu bulan yang **terakhir** dilipat (LIFO / perilaku undo). Panggil berulang untuk membuka semuanya.
+  - State disimpan sebagai tumpukan (`stack`) di Document Properties. State format lama (v1, satu bulan) **dimigrasikan otomatis** saat dibaca, sehingga lipatan yang sudah ada tidak hilang setelah pembaruan.
+  - `getCollapsedMonths()` mengembalikan **seluruh** bulan terlipat — dipakai Search Bar untuk mengecualikan semuanya dari scope pencarian, bukan hanya lapisan teratas.
+  - `isRowInCollapsedMonth()` kini memeriksa **semua** lapisan, bukan hanya yang teratas.
 - **Deteksi Bulan yang Tangguh**:
   - Helper `_parsePostDateToMonthKey_()` menangani **dua format** isi kolom B yang hidup berdampingan di sheet ini: objek `Date` asli (ditulis `DummyData.gs`) dan string `"dd/MM/yyyy HH:mm:ss"` (ditulis `KpmAction.gs`). Format ISO `yyyy-MM-dd` juga dikenali sebagai cadangan.
   - Bulan tertua dipilih berdasarkan **nilai**, bukan urutan baris, dan dibandingkan lewat kunci numerik `year * 12 + (month - 1)` sehingga urutan lintas tahun (Des 2025 vs Jan 2026) tetap benar.
@@ -140,8 +146,8 @@ optimasi algoritma skoring tidak akan berarti — yang menentukan adalah
   - `_toContiguousRanges_()` menggabungkan baris berurutan menjadi rentang, sehingga `hideRows()`/`showRows()` dipanggil **per rentang**, bukan per baris. 30 baris sebulan = 1 panggilan API, sesuai aturan di [`.agents/rules/gas_best_practices.md`](../.agents/rules/gas_best_practices.md).
   - Pembacaan Post Date dilakukan dalam satu batch `getRange(...).getValues()`.
 - **State Persisten & Aman**:
-  - Rentang yang disembunyikan dicatat di Document Properties (`COLLAPSED_MONTH_RANGES_V1`), lengkap dengan `sheetId`, label bulan, `rowCount`, dan timestamp, sehingga undo tetap akurat setelah spreadsheet ditutup.
-  - `collapseOldestMonth()` **menolak** dijalankan saat masih ada lipatan aktif — mencegah state tertimpa yang akan membuat baris tersembunyi tak bisa dipulihkan.
+  - Rentang yang disembunyikan dicatat di Document Properties (`COLLAPSED_MONTH_RANGES_V1`) sebagai **tumpukan**, lengkap dengan `sheetId`, label bulan, `rowCount`, dan timestamp, sehingga undo tetap akurat setelah spreadsheet ditutup.
+  - `collapseOldestMonth()` melewati bulan yang sudah dilipat, sehingga panggilan berulang selalu melipat bulan berikutnya dan tidak pernah mengulang bulan yang sama.
   - Saat undo, rentang di-*clamp* ke `getMaxRows()`, sehingga tidak error bila user sempat menghapus/menyisipkan baris setelah collapse.
   - Hanya membuka baris yang dicatat tool; baris yang user sembunyikan manual tidak tersentuh.
 - **Integrasi Search Bar**:
@@ -151,7 +157,7 @@ optimasi algoritma skoring tidak akan berarti — yang menentukan adalah
   - Fitur ini **bukan** optimasi kecepatan pencarian. `buildSearchIndex_()` membaca rentang kontigu via `getDisplayValues()`, dan fungsi tersebut tetap mengembalikan baris tersembunyi — sehingga waktu pencarian tidak berubah.
   - Manfaatnya murni **UX**: pandangan user tidak dibanjiri ribuan baris bulan lama.
 - **Pengujian**:
-  - Suite baru `scripts/test_row_filter.mjs` (13 test) mencakup: deteksi campuran tipe sel, pemilihan berdasarkan nilai, pengabaian Post Date kosong, jaminan satu panggilan `hideRows` per rentang, bulan terpecah dua blok, undo dengan rentang identik, undo tanpa state, collapse ganda, siklus collapse→expand→collapse, sheet monitor tidak ditemukan, akurasi `isRowInCollapsedMonth()`, perbandingan lintas tahun, dan unit test `_toContiguousRanges_`.
+  - `scripts/test_row_filter.mjs` (**18 test**) mencakup: deteksi campuran tipe sel, pemilihan berdasarkan nilai, pengabaian Post Date kosong, jaminan satu panggilan `hideRows` per rentang, bulan terpecah dua blok, undo dengan rentang identik, undo tanpa state, **collapse berulang yang menumpuk**, **semua bulan dilipat**, **undo berlapis LIFO**, siklus collapse→expand→collapse, sheet monitor tidak ditemukan, akurasi `isRowInCollapsedMonth()`, perbandingan lintas tahun, unit test `_toContiguousRanges_`, **migrasi state v1→v2**, `getCollapsedMonths()`, dan pemeriksaan semua lapisan.
   - Didaftarkan sebagai `npm run test:rowfilter` dan disertakan dalam rantai `npm test` (CI otomatis mencakup).
 
 ---

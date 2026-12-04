@@ -103,29 +103,46 @@ Menu kustom di bilah atas Google Sheets menyediakan fungsi cepat:
 
 Fitur ini menyembunyikan seluruh baris milik **satu bulan tertua** agar pandangan tidak dibanjiri ribuan baris lama, lalu mengembalikannya dengan tepat. Karena tidak memiliki item menu, fungsi dijalankan dari **Apps Script Editor**.
 
-**Melipat (collapse):**
+**Melipat (collapse) — bisa berulang:**
 
 1. Buka **Extensions ➔ Apps Script**.
 2. Pada daftar fungsi di toolbar, pilih **`collapseOldestMonth`**, lalu klik **Run**.
-3. Bulan tertua ditentukan otomatis dari kolom **B (`POST DATE`)**. Seluruh baris bulan tersebut disembunyikan, dan muncul notifikasi berisi jumlah baris serta rentang yang dilipat.
+3. Bulan tertua yang **belum dilipat** disembunyikan. Notifikasi menyebut jumlah baris dan total bulan terlipat.
+4. **Jalankan lagi** untuk melipat bulan berikutnya. Setiap panggilan melipat **satu** bulan.
 
-**Membuka kembali (expand / undo):**
+**Membuka kembali (expand / undo) — satu bulan per panggilan:**
 
 1. Pilih fungsi **`expandCollapsedMonth`**, lalu klik **Run**.
-2. Hanya baris yang tadi dilipat oleh tool yang dibuka. Baris yang Anda sembunyikan manual **tidak** ikut terbuka.
+2. Yang terbuka adalah bulan **terakhir** yang dilipat (perilaku undo).
+3. **Jalankan lagi** untuk membuka bulan sebelumnya, dan seterusnya.
+4. Hanya baris yang tadi dilipat oleh tool yang dibuka. Baris yang Anda sembunyikan manual **tidak** ikut terbuka.
+
+**Contoh dengan data Januari–Juni 2026:**
+
+| Langkah | Fungsi | Hasil |
+| :--- | :--- | :--- |
+| 1 | `collapseOldestMonth` | Januari terlipat (1 bulan) |
+| 2 | `collapseOldestMonth` | Februari terlipat (2 bulan) |
+| 3 | `collapseOldestMonth` | Maret terlipat (3 bulan) |
+| 4 | `expandCollapsedMonth` | Maret terbuka (2 bulan tersisa) |
+| 5 | `expandCollapsedMonth` | Februari terbuka (1 bulan tersisa) |
+| 6 | `expandCollapsedMonth` | Januari terbuka (semua terbuka) |
 
 **Hal penting yang perlu diketahui:**
 
 | Situasi | Perilaku |
 | :--- | :--- |
 | Baris tanpa `POST DATE` | Tidak ikut disembunyikan — tidak bisa ditentukan bulannya. |
-| Ingin melipat bulan lain | Jalankan **`expandCollapsedMonth`** dulu, lalu jalankan **`collapseOldestMonth`** lagi. |
-| `collapseOldestMonth` dijalankan 2× tanpa undo | Ditolak dengan peringatan, agar lipatan pertama tidak hilang jejak. |
+| Ingin melipat bulan lain | Cukup jalankan **`collapseOldestMonth`** lagi — lipatan menumpuk. |
+| Semua bulan sudah dilipat | Panggilan berikutnya tidak melakukan apa pun, hanya memberi tahu. |
+| Ingin membuka beberapa bulan | Jalankan **`expandCollapsedMonth`** berulang; satu bulan per panggilan. |
 | Baris lama tidak terlihat, data "hilang" | Data tidak hilang, hanya tersembunyi. Jalankan `expandCollapsedMonth`. |
 | Mencari KPM lewat Search Bar | Bila hasil pencarian berada di bulan terlipat, baris itu otomatis dibuka satu baris agar terlihat. |
 
 > [!NOTE]
 > Fitur ini **tidak mempercepat** pencarian. Search Bar membaca seluruh rentang baris termasuk yang tersembunyi, jadi waktu pencarian tetap sama. Manfaatnya murni untuk kenyamanan tampilan.
+>
+> Namun bulan yang **dilipat** tetap dikecualikan dari cakupan pencarian klien (lihat bagian 7) — jadi melipat bulan lama juga meringankan beban pencarian.
 
 ### 7. Cakupan Pencarian (Scope Arsip) & Tombol "Cari semua arsip"
 

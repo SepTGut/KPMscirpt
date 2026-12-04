@@ -188,65 +188,145 @@ function _toContiguousRanges_(rowNumbers) {
 // ============================================
 // STATE PERSISTENCE (Document Properties)
 // ============================================
+//
+// State disimpan sebagai TUMPUKAN (stack) bulan yang dilipat, bukan satu bulan
+// saja. Alasannya: user boleh memanggil collapseOldestMonth() berkali-kali untuk
+// menumpuk beberapa bulan, dan setiap expandCollapsedMonth() membuka SATU bulan
+// terakhir (perilaku undo). Urutan pada array = urutan pelipatan.
+//
+// Format v2:
+//   { sheetId, sheetName, stack: [ { year, month, label, ranges, rowCount,
+//                                   lastRowSnapshot, collapsedAt }, ... ] }
+// State v1 (satu objek tanpa `stack`) dimigrasikan otomatis saat dibaca agar
+// lipatan yang sudah ada tidak hilang setelah pembaruan ini.
+
+var COLLAPSED_MONTH_STATE_VERSION = 2;
 
 /**
- * Menyimpan state lipatan aktif ke Document Properties.
- * @param {Sheet} sheet
- * @param {Array<Array<number>>} ranges
- * @param {number} year
- * @param {number} month
- * @param {number} lastRowSnapshot
+ * Menormalkan state dari format lama (v1, satu bulan) ke format tumpukan (v2).
+ * @param {Object} state
+ * @return {Object|null} state v2
  */
-function _saveCollapsedState_(sheet, ranges, year, month, lastRowSnapshot) {
+function _normalizeCollapsedState_(state) {
+  if (!state) return null;
+
+  // v1: satu bulan disimpan langsung di root.
+  if (!state.stack && state.ranges && state.ranges.length) {
+    return {
+      version: COLLAPSED_MONTH_STATE_VERSION,
+      sheetId: state.sheetId,
+      sheetName: state.sheetName,
+      stack: [{
+        year: state.year,
+        month: state.month,
+        label: state.label,
+        ranges: state.ranges,
+        rowCount: state.rowCount,
+        lastRowSnapshot: state.lastRowSnapshot,
+        collapsedAt: state.collapsedAt
+      }]
+    };
+  }
+
+  if (!state.stack || !state.stack.length) return null;
+  return state;
+}
+
+/**
+ * Menyimpan tumpukan lipatan ke Document Properties.
+ * @param {Sheet} sheet
+ * @param {Array<Object>} stack
+ */
+function _saveCollapsedStack_(sheet, stack) {
+  if (!stack || !stack.length) {
+    _clearCollapsedState_();
+    return;
+  }
   var state = {
+    version: COLLAPSED_MONTH_STATE_VERSION,
     sheetId: sheet.getSheetId(),
     sheetName: sheet.getName(),
-    year: year,
-    month: month,
-    label: _formatMonthLabel_(year, month),
-    ranges: ranges,
-    rowCount: ranges.reduce(function (sum, r) { return sum + r[1]; }, 0),
-    lastRowSnapshot: lastRowSnapshot,
-    collapsedAt: Utilities.formatDate(
-      new Date(), getCachedScriptTimeZone(), 'dd/MM/yyyy HH:mm:ss'
-    )
+    stack: stack
   };
   PropertiesService.getDocumentProperties()
     .setProperty(COLLAPSED_MONTH_STATE_KEY, JSON.stringify(state));
 }
 
 /**
- * Membaca state lipatan. Mengembalikan null bila tidak ada, rusak, atau milik
- * sheet lain (mis. state tersisa dari sheet berbeda).
+ * Membaca tumpukan lipatan. Mengembalikan array kosong bila tidak ada, rusak,
+ * atau milik sheet lain.
  *
  * @param {Sheet} sheet
- * @return {Object|null}
+ * @return {Array<Object>} entri bulan, urut dari yang paling awal dilipat
  */
-function _loadCollapsedState_(sheet) {
+function _loadCollapsedStack_(sheet) {
   var raw;
   try {
     raw = PropertiesService.getDocumentProperties()
       .getProperty(COLLAPSED_MONTH_STATE_KEY);
   } catch (e) {
-    Logger.log('_loadCollapsedState_ read note: ' + e.message);
-    return null;
+    Logger.log('_loadCollapsedStack_ read note: ' + e.message);
+    return [];
   }
-  if (!raw) return null;
+  if (!raw) return [];
 
   var state;
   try {
     state = JSON.parse(raw);
   } catch (parseErr) {
-    Logger.log('_loadCollapsedState_ parse note: state rusak, diabaikan.');
-    return null;
+    Logger.log('_loadCollapsedStack_ parse note: state rusak, diabaikan.');
+    return [];
   }
 
-  if (!state || !state.ranges || !state.ranges.length) return null;
-  if (state.sheetId !== sheet.getSheetId()) return null;
-  return state;
+  state = _normalizeCollapsedState_(state);
+  if (!state) return [];
+  if (state.sheetId !== sheet.getSheetId()) return [];
+
+  var out = [];
+  for (var i = 0; i < state.stack.length; i++) {
+    var entry = state.stack[i];
+    if (entry && entry.ranges && entry.ranges.length) out.push(entry);
+  }
+  return out;
 }
 
-/** Menghapus state lipatan setelah undo. */
+/**
+ * Kompatibilitas: state lama dipakai oleh kode lain untuk mengecek "apakah ada
+ * lipatan aktif". Sekarang mengembalikan entri teratas (bulan terakhir dilipat)
+ * atau null bila tumpukan kosong.
+ *
+ * @param {Sheet} sheet
+ * @return {Object|null}
+ */
+function _loadCollapsedState_(sheet) {
+  var stack = _loadCollapsedStack_(sheet);
+  if (!stack.length) return null;
+  return stack[stack.length - 1];
+}
+
+/**
+ * Mengembalikan SEMUA bulan yang sedang dilipat (dipakai SearchBar untuk
+ * mengeluarkan semuanya dari scope pencarian, bukan hanya yang teratas).
+ *
+ * @param {Sheet} sheet
+ * @return {Array<{year: number, month: number, key: number}>}
+ */
+function getCollapsedMonths(sheet) {
+  var stack = _loadCollapsedStack_(sheet);
+  var out = [];
+  for (var i = 0; i < stack.length; i++) {
+    var e = stack[i];
+    if (!e.year || !e.month) continue;
+    out.push({
+      year: e.year,
+      month: e.month,
+      key: e.year * 12 + (e.month - 1)
+    });
+  }
+  return out;
+}
+
+/** Menghapus seluruh state lipatan. */
 function _clearCollapsedState_() {
   try {
     PropertiesService.getDocumentProperties()
@@ -307,11 +387,20 @@ function _alertSafe_(ui, message) {
  * Menyembunyikan seluruh baris data milik SATU bulan tertua pada sheet monitor.
  *
  * Bulan tertua ditentukan otomatis dari kolom B (POST DATE) — bulan+tahun
- * dengan nilai paling lama yang benar-benar ada isinya. Baris dengan Post Date
- * kosong tidak ikut disembunyikan.
+ * dengan nilai paling lama yang BELUM dilipat. Baris dengan Post Date kosong
+ * tidak ikut disembunyikan.
+ *
+ * BISA DIPANGGIL BERKALI-KALI: setiap panggilan melipat satu bulan berikutnya
+ * yang lebih baru, sehingga lipatan menumpuk. Setiap panggilan
+ * expandCollapsedMonth() membuka satu bulan (yang terakhir dilipat).
+ *
+ * Contoh dengan data Jan..Jun 2026:
+ *   collapse -> Januari    (1 lipatan)
+ *   collapse -> Februari   (2 lipatan)
+ *   expand   -> Februari terbuka, Januari masih terlipat
+ *   expand   -> Januari terbuka, selesai
  *
  * Jalankan manual dari Apps Script Editor: pilih fungsi ini lalu Run.
- * Untuk membatalkan: expandCollapsedMonth().
  */
 function collapseOldestMonth() {
   if (typeof verifyAppSignature !== 'function' || !verifyAppSignature()) {
@@ -327,15 +416,14 @@ function collapseOldestMonth() {
     return;
   }
 
-  // Tolak bila masih ada lipatan aktif: menimpa state akan membuat baris
-  // yang sudah tersembunyi tidak bisa dipulihkan lagi.
-  var existing = _loadCollapsedState_(sheet);
-  if (existing) {
-    _alertSafe_(ui,
-      'Sudah ada lipatan aktif untuk bulan ' + existing.label + ' (' +
-      existing.rowCount + ' baris).\n\n' +
-      'Jalankan expandCollapsedMonth() terlebih dahulu untuk membukanya.');
-    return;
+  var stack = _loadCollapsedStack_(sheet);
+
+  // Bulan yang sudah dilipat tidak boleh dipilih lagi — kalau tidak, panggilan
+  // kedua akan "melipat" bulan yang sama dan tidak ada kemajuan.
+  var alreadyCollapsed = {};
+  for (var s = 0; s < stack.length; s++) {
+    var e = stack[s];
+    if (e.year && e.month) alreadyCollapsed[e.year * 12 + (e.month - 1)] = 1;
   }
 
   var buckets = _readPostDateBuckets_(sheet);
@@ -345,7 +433,38 @@ function collapseOldestMonth() {
     return;
   }
 
-  var ranges = _toContiguousRanges_(buckets.oldestRows);
+  // Pilih bulan tertua yang BELUM dilipat.
+  var targetKey = null;
+  var targetYear = 0;
+  var targetMonth = 0;
+  var targetRows = [];
+
+  for (var i = 0; i < buckets.entries.length; i++) {
+    var key = buckets.entries[i].key;
+    if (alreadyCollapsed[key]) continue;
+    if (targetKey === null || key < targetKey) {
+      targetKey = key;
+    }
+  }
+
+  if (targetKey === null) {
+    _notify_(ss,
+      'Semua bulan sudah dilipat (' + stack.length + ' bulan). ' +
+      'Jalankan expandCollapsedMonth() untuk membuka satu per satu.',
+      'Row Filter KPM');
+    return;
+  }
+
+  targetYear = Math.floor(targetKey / 12);
+  targetMonth = (targetKey % 12) + 1;
+
+  for (var j = 0; j < buckets.entries.length; j++) {
+    if (buckets.entries[j].key === targetKey) {
+      targetRows.push(buckets.entries[j].rowIndex);
+    }
+  }
+
+  var ranges = _toContiguousRanges_(targetRows);
   if (ranges.length === 0) {
     _notify_(ss, 'Tidak ada baris pada bulan tertua untuk disembunyikan.',
       'Row Filter KPM');
@@ -354,9 +473,9 @@ function collapseOldestMonth() {
 
   var maxRows = sheet.getMaxRows();
   var hiddenCount = 0;
-  for (var i = 0; i < ranges.length; i++) {
-    var startRow = ranges[i][0];
-    var rowCount = ranges[i][1];
+  for (var r = 0; r < ranges.length; r++) {
+    var startRow = ranges[r][0];
+    var rowCount = ranges[r][1];
     if (startRow > maxRows) continue;
     if (startRow + rowCount - 1 > maxRows) rowCount = maxRows - startRow + 1;
     if (rowCount <= 0) continue;
@@ -364,14 +483,27 @@ function collapseOldestMonth() {
     hiddenCount += rowCount;
   }
 
-  var label = _formatMonthLabel_(buckets.oldestYear, buckets.oldestMonth);
-  _saveCollapsedState_(
-    sheet, ranges, buckets.oldestYear, buckets.oldestMonth, sheet.getLastRow()
-  );
+  var label = _formatMonthLabel_(targetYear, targetMonth);
+  stack.push({
+    year: targetYear,
+    month: targetMonth,
+    label: label,
+    ranges: ranges,
+    rowCount: hiddenCount,
+    lastRowSnapshot: sheet.getLastRow(),
+    collapsedAt: Utilities.formatDate(
+      new Date(), getCachedScriptTimeZone(), 'dd/MM/yyyy HH:mm:ss'
+    )
+  });
+  _saveCollapsedStack_(sheet, stack);
 
+  var hint = stack.length > 1
+    ? ' Total ' + stack.length + ' bulan terlipat.'
+    : '';
   _notify_(ss,
     hiddenCount + ' baris bulan ' + label + ' disembunyikan (' +
-    ranges.length + ' rentang). Jalankan expandCollapsedMonth() untuk membuka.',
+    ranges.length + ' rentang).' + hint +
+    ' Jalankan collapseOldestMonth() lagi untuk melipat bulan berikutnya.',
     'Row Filter KPM');
 }
 
@@ -380,11 +512,14 @@ function collapseOldestMonth() {
 // ============================================
 
 /**
- * Mengembalikan (undo) baris yang tadi disembunyikan oleh collapseOldestMonth().
+ * Membuka SATU bulan yang terakhir dilipat (perilaku undo).
+ *
+ * Setiap panggilan membuka satu lapisan tumpukan, dari yang paling akhir
+ * dilipat. Panggil berulang kali untuk membuka semuanya.
  *
  * Hanya membuka rentang yang dicatat saat collapse. Baris yang user sembunyikan
- * secara manual TIDAK ikut dibuka. Aman dipanggil berkali-kali: bila tidak ada
- * lipatan aktif, fungsi hanya memberi tahu tanpa melakukan apa pun.
+ * secara manual TIDAK ikut dibuka. Aman dipanggil berkali-kali: bila tumpukan
+ * kosong, fungsi hanya memberi tahu tanpa melakukan apa pun.
  */
 function expandCollapsedMonth() {
   if (typeof verifyAppSignature !== 'function' || !verifyAppSignature()) {
@@ -400,20 +535,23 @@ function expandCollapsedMonth() {
     return;
   }
 
-  var state = _loadCollapsedState_(sheet);
-  if (!state) {
+  var stack = _loadCollapsedStack_(sheet);
+  if (!stack.length) {
     _notify_(ss, 'Tidak ada lipatan bulan yang aktif untuk dibuka.',
       'Row Filter KPM');
     return;
   }
 
+  // Ambil lapisan teratas (bulan yang terakhir dilipat).
+  var entry = stack.pop();
+
   // Rentang bisa jadi basi bila user menghapus/menyisipkan baris setelah
   // collapse. Clamp ke getMaxRows() agar showRows tidak melempar error.
   var maxRows = sheet.getMaxRows();
   var restored = 0;
-  for (var i = 0; i < state.ranges.length; i++) {
-    var startRow = state.ranges[i][0];
-    var rowCount = state.ranges[i][1];
+  for (var i = 0; i < entry.ranges.length; i++) {
+    var startRow = entry.ranges[i][0];
+    var rowCount = entry.ranges[i][1];
     if (startRow > maxRows) continue;
     if (startRow + rowCount - 1 > maxRows) rowCount = maxRows - startRow + 1;
     if (rowCount <= 0) continue;
@@ -421,10 +559,14 @@ function expandCollapsedMonth() {
     restored += rowCount;
   }
 
-  _clearCollapsedState_();
+  _saveCollapsedStack_(sheet, stack);
 
+  var remaining = stack.length
+    ? ' Masih ada ' + stack.length + ' bulan terlipat.'
+    : ' Semua lipatan sudah dibuka.';
   _notify_(ss,
-    restored + ' baris bulan ' + (state.label || '') + ' ditampilkan kembali.',
+    restored + ' baris bulan ' + (entry.label || '') + ' ditampilkan kembali.' +
+    remaining,
     'Row Filter KPM');
 }
 
@@ -443,18 +585,24 @@ function expandCollapsedMonth() {
  */
 function isRowInCollapsedMonth(sheet, rowNumber) {
   if (!sheet || !rowNumber) return false;
-  var state;
+
+  var stack;
   try {
-    state = _loadCollapsedState_(sheet);
+    stack = _loadCollapsedStack_(sheet);
   } catch (e) {
     return false;
   }
-  if (!state) return false;
+  if (!stack.length) return false;
 
-  for (var i = 0; i < state.ranges.length; i++) {
-    var startRow = state.ranges[i][0];
-    var endRow = startRow + state.ranges[i][1] - 1;
-    if (rowNumber >= startRow && rowNumber <= endRow) return true;
+  // Periksa SEMUA lapisan, bukan hanya yang teratas — baris bisa berada di
+  // bulan mana pun yang sedang terlipat.
+  for (var s = 0; s < stack.length; s++) {
+    var ranges = stack[s].ranges || [];
+    for (var i = 0; i < ranges.length; i++) {
+      var startRow = ranges[i][0];
+      var endRow = startRow + ranges[i][1] - 1;
+      if (rowNumber >= startRow && rowNumber <= endRow) return true;
+    }
   }
   return false;
 }

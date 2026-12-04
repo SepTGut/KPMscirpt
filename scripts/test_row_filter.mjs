@@ -146,7 +146,9 @@ function makeSandbox({ sheet, storage = new Map() }) {
   const rowFilterCode = fs.readFileSync(path.join(rootDir, 'gas', 'RowFilter.gs'), 'utf8');
   vm.runInContext(rowFilterCode, sandbox, { filename: 'RowFilter.gs' });
 
-  return { sandbox, toasts, alerts, errors };
+  // `storage` adalah Map bersama yang bisa dibaca/ditulis test, dipakai untuk
+  // memeriksa state tumpukan dan menyuntik state format lama (v1).
+  return { sandbox, toasts, alerts, errors, docProps: storage };
 }
 
 // ---------------------------------------------------------------------------
@@ -320,28 +322,108 @@ console.log('\n=== Test RowFilter.gs (collapse/expand bulan tertua) ===\n');
 }
 
 // ---------------------------------------------------------------------------
-// Test 8: collapse dua kali -> panggilan hideRows kedua tidak terjadi
+// Test 8: collapse BERKALI-KALI menumpuk — tiap panggilan melipat satu bulan
+//         berikutnya (bukan menolak panggilan kedua).
 // ---------------------------------------------------------------------------
 {
+  // Jan, Feb, Jun 2026 -> 3 bulan berbeda
   const dateColumn = [
-    jsDate(1, 1, 2026),
-    jsDate(2, 1, 2026),
-    jsDate(1, 6, 2026),
+    jsDate(1, 1, 2026),  // baris 10 (Jan)
+    jsDate(2, 2, 2026),  // baris 11 (Feb)
+    jsDate(1, 6, 2026),  // baris 12 (Jun)
   ];
 
   const { sheet, log } = makeSheet({ dateColumn });
-  const { sandbox, alerts } = makeSandbox({ sheet });
+  const { sandbox } = makeSandbox({ sheet });
 
+  // Panggilan 1 -> Januari
   sandbox.collapseOldestMonth();
-  const firstCallCount = log.hideRows.length;
+  assert.deepStrictEqual(log.hideRows, [[START_ROW, 1]],
+    'Collapse pertama harus melipat Januari saja');
 
+  // Panggilan 2 -> Februari (Januari tidak dipilih lagi)
   sandbox.collapseOldestMonth();
+  assert.deepStrictEqual(log.hideRows, [
+    [START_ROW, 1],
+    [START_ROW + 1, 1],
+  ], 'Collapse kedua harus melipat Februari, bukan mengulang Januari');
 
-  assert.strictEqual(log.hideRows.length, firstCallCount,
-    'Collapse kedua tidak boleh menambah hideRows (state akan tertimpa)');
-  assert.ok(alerts.some((a) => /sudah ada lipatan/i.test(a.msg)),
-    'User harus diberi tahu untuk menjalankan expand terlebih dahulu');
-  ok('Test 8: Collapse ganda ditolak — state tidak tertimpa');
+  // Panggilan 3 -> Juni
+  sandbox.collapseOldestMonth();
+  assert.deepStrictEqual(log.hideRows, [
+    [START_ROW, 1],
+    [START_ROW + 1, 1],
+    [START_ROW + 2, 1],
+  ], 'Collapse ketiga harus melipat Juni');
+
+  ok('Test 8: Collapse berulang menumpuk satu bulan per panggilan');
+}
+
+// ---------------------------------------------------------------------------
+// Test 8b: setelah semua bulan dilipat, collapse berikutnya tidak melakukan apa-apa
+// ---------------------------------------------------------------------------
+{
+  const dateColumn = [jsDate(1, 1, 2026), jsDate(1, 6, 2026)];
+  const { sheet, log } = makeSheet({ dateColumn });
+  const { sandbox, toasts } = makeSandbox({ sheet });
+
+  sandbox.collapseOldestMonth(); // Jan
+  sandbox.collapseOldestMonth(); // Jun
+  const afterTwo = log.hideRows.length;
+  assert.strictEqual(afterTwo, 2, 'Dua bulan -> dua panggilan hideRows');
+
+  sandbox.collapseOldestMonth(); // tidak ada bulan tersisa
+  assert.strictEqual(log.hideRows.length, afterTwo,
+    'Tidak boleh ada hideRows tambahan saat semua bulan sudah dilipat');
+  assert.ok(toasts.some((t) => /semua bulan sudah dilipat/i.test(t.msg)),
+    'User harus diberi tahu bahwa semua bulan sudah dilipat');
+  ok('Test 8b: Semua bulan dilipat -> panggilan lanjutan tidak mengubah apa pun');
+}
+
+// ---------------------------------------------------------------------------
+// Test 8c: expand membuka SATU bulan per panggilan (undo berlapis)
+// ---------------------------------------------------------------------------
+{
+  const dateColumn = [
+    jsDate(1, 1, 2026),  // Jan
+    jsDate(2, 2, 2026),  // Feb
+    jsDate(1, 6, 2026),  // Jun
+  ];
+
+  const { sheet, log } = makeSheet({ dateColumn });
+  const { sandbox } = makeSandbox({ sheet });
+
+  sandbox.collapseOldestMonth(); // Jan
+  sandbox.collapseOldestMonth(); // Feb
+  sandbox.collapseOldestMonth(); // Jun
+  assert.strictEqual(log.hideRows.length, 3, 'Tiga bulan terlipat');
+
+  // Undo 1 -> buka Jun (terakhir dilipat), Jan & Feb tetap terlipat
+  sandbox.expandCollapsedMonth();
+  assert.deepStrictEqual(log.showRows, [[START_ROW + 2, 1]],
+    'Undo pertama harus membuka Juni (bulan terakhir dilipat)');
+
+  // Undo 2 -> buka Feb
+  sandbox.expandCollapsedMonth();
+  assert.deepStrictEqual(log.showRows, [
+    [START_ROW + 2, 1],
+    [START_ROW + 1, 1],
+  ], 'Undo kedua harus membuka Februari');
+
+  // Undo 3 -> buka Jan
+  sandbox.expandCollapsedMonth();
+  assert.deepStrictEqual(log.showRows, [
+    [START_ROW + 2, 1],
+    [START_ROW + 1, 1],
+    [START_ROW, 1],
+  ], 'Undo ketiga harus membuka Januari');
+
+  // Undo 4 -> tidak ada apa-apa
+  const before = log.showRows.length;
+  sandbox.expandCollapsedMonth();
+  assert.strictEqual(log.showRows.length, before,
+    'Undo saat tumpukan kosong tidak boleh memanggil showRows');
+  ok('Test 8c: Expand membuka satu bulan per panggilan (urutan terbalik / LIFO)');
 }
 
 // ---------------------------------------------------------------------------
@@ -452,6 +534,82 @@ console.log('\n=== Test RowFilter.gs (collapse/expand bulan tertua) ===\n');
   assert.deepStrictEqual(toRanges([10, 12]), [[10, 1], [12, 1]], 'Terputus -> dua rentang');
   assert.deepStrictEqual(toRanges([10, 10, 11]), [[10, 2]], 'Duplikat diabaikan');
   ok('Test 13: _toContiguousRanges_ menggabungkan baris berurutan dengan benar');
+}
+
+// ---------------------------------------------------------------------------
+// Test 14: migrasi state v1 (satu bulan) -> v2 (tumpukan)
+// ---------------------------------------------------------------------------
+{
+  const dateColumn = [jsDate(1, 1, 2026), jsDate(1, 6, 2026)];
+  const { sheet, log } = makeSheet({ dateColumn });
+  const { sandbox, docProps } = makeSandbox({ sheet });
+
+  // State format LAMA (v1): satu bulan langsung di root, tanpa `stack`.
+  docProps.set('COLLAPSED_MONTH_RANGES_V1', JSON.stringify({
+    sheetId: sheet.getSheetId(),
+    sheetName: 'Lf Monitor',
+    year: 2026,
+    month: 1,
+    label: 'Januari 2026',
+    ranges: [[START_ROW, 1]],
+    rowCount: 1,
+    lastRowSnapshot: START_ROW + 1,
+    collapsedAt: '01/12/2026 10:00:00',
+  }));
+
+  // Harus terbaca sebagai tumpukan berisi 1 entri
+  const stack = sandbox._loadCollapsedStack_(sheet);
+  assert.strictEqual(stack.length, 1, 'State v1 harus dimigrasikan jadi 1 entri tumpukan');
+  assert.strictEqual(stack[0].year, 2026);
+  assert.strictEqual(stack[0].month, 1);
+
+  // Undo harus bisa membuka lipatan lama itu
+  sandbox.expandCollapsedMonth();
+  assert.deepStrictEqual(log.showRows, [[START_ROW, 1]],
+    'Lipatan format lama harus tetap bisa dibuka setelah pembaruan');
+
+  // Setelah undo, tumpukan kosong
+  assert.strictEqual(sandbox._loadCollapsedStack_(sheet).length, 0,
+    'Tumpukan harus kosong setelah undo terakhir');
+  ok('Test 14: State v1 (satu bulan) dimigrasikan otomatis ke v2 (tumpukan)');
+}
+
+// ---------------------------------------------------------------------------
+// Test 15: getCollapsedMonths() mengembalikan seluruh tumpukan
+// ---------------------------------------------------------------------------
+{
+  const dateColumn = [jsDate(1, 1, 2026), jsDate(1, 2, 2026), jsDate(1, 6, 2026)];
+  const { sheet } = makeSheet({ dateColumn });
+  const { sandbox } = makeSandbox({ sheet });
+
+  sandbox.collapseOldestMonth(); // Jan
+  sandbox.collapseOldestMonth(); // Feb
+
+  const months = sandbox.getCollapsedMonths(sheet);
+  assert.strictEqual(months.length, 2, 'Harus ada 2 bulan terlipat, dapat ' + months.length);
+  assert.strictEqual(months[0].key, 2026 * 12 + 0, 'Entri pertama = Januari');
+  assert.strictEqual(months[1].key, 2026 * 12 + 1, 'Entri kedua = Februari');
+  ok('Test 15: getCollapsedMonths() mengembalikan seluruh bulan terlipat');
+}
+
+// ---------------------------------------------------------------------------
+// Test 16: isRowInCollapsedMonth() mengenali baris di lapisan mana pun
+// ---------------------------------------------------------------------------
+{
+  const dateColumn = [jsDate(1, 1, 2026), jsDate(1, 2, 2026), jsDate(1, 6, 2026)];
+  const { sheet } = makeSheet({ dateColumn });
+  const { sandbox } = makeSandbox({ sheet });
+
+  sandbox.collapseOldestMonth(); // Jan (baris 10)
+  sandbox.collapseOldestMonth(); // Feb (baris 11)
+
+  assert.strictEqual(sandbox.isRowInCollapsedMonth(sheet, START_ROW), true,
+    'Baris Januari (lapisan bawah) harus terdeteksi terlipat');
+  assert.strictEqual(sandbox.isRowInCollapsedMonth(sheet, START_ROW + 1), true,
+    'Baris Februari (lapisan atas) harus terdeteksi terlipat');
+  assert.strictEqual(sandbox.isRowInCollapsedMonth(sheet, START_ROW + 2), false,
+    'Baris Juni tidak terlipat');
+  ok('Test 16: isRowInCollapsedMonth() memeriksa semua lapisan, bukan hanya teratas');
 }
 
 console.log(`\n=== ${passed} test passed ===\n`);
