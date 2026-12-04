@@ -151,13 +151,21 @@ function makeCacheService() {
 // Sandbox: context BARU tiap pemanggilan (meniru GAS execution context)
 // ---------------------------------------------------------------------------
 function makeSandbox(sheet, cacheSvc, extra = {}) {
+  // Document Properties harus BENAR-BENAR menyimpan state: nomor generasi cache
+  // disimpan di sana, dan getSearchIndexVersion_ membacanya. Stub yang selalu
+  // mengembalikan null akan membuat versi tidak pernah berubah setelah bump.
+  const docProps = extra.docProps || (extra.docProps = new Map());
   const sandbox = {
     Logger: { log: () => {} },
     Session: { getScriptTimeZone: () => 'Asia/Jakarta' },
     CacheService: { getScriptCache: () => cacheSvc.api },
     PropertiesService: {
       getScriptProperties: () => ({ getProperty: () => null, setProperty: () => {} }),
-      getDocumentProperties: () => ({ getProperty: () => null, setProperty: () => {} })
+      getDocumentProperties: () => ({
+        getProperty: (k) => (docProps.has(k) ? docProps.get(k) : null),
+        setProperty: (k, v) => { docProps.set(k, v); },
+        deleteProperty: (k) => { docProps.delete(k); }
+      })
     },
     SpreadsheetApp: {
       BorderStyle: { SOLID: 'SOLID' },
@@ -512,16 +520,23 @@ console.log('✓ Test 16 Passed: safeJsonForScript_ meng-escape </script>, &, <,
 {
   const smallMock = buildMockSheet('Lf Monitor', grid, { lastRow: 16, lastColumn: 28 });
   const c = makeCacheService();
-  const sb = makeSandbox(smallMock.sheet, c, {});
+  // docProps dipakai bersama: generasi cache disimpan di sana, bukan di cache.
+  const docProps = new Map();
+  const sb = makeSandbox(smallMock.sheet, c, { docProps });
   sb.searchKpmRows('bearing', 40);
   assert.ok(c.keys().length > 0, 'Cache harus terisi setelah pencarian');
 
+  const genBefore = sb.getSearchGeneration_(smallMock.sheet);
   sb.clearSearchBarCacheForSheet_(smallMock.sheet);
-  // Setelah dibersihkan, pencarian berikutnya harus membaca sheet lagi
+  const genAfter = sb.getSearchGeneration_(smallMock.sheet);
+  assert.strictEqual(genAfter, genBefore + 1,
+    'Generasi cache harus naik 1 (bukan menghapus 1.600 key satu per satu)');
+
+  // Setelah generasi naik, key versi berubah -> pencarian berikutnya baca sheet lagi
   smallMock.state.rangeReads = 0;
   sb.searchKpmRows('bearing', 40);
   assert.ok(smallMock.state.rangeReads >= 1, 'Setelah cache dibersihkan harus baca sheet lagi');
-  console.log('✓ Test 18 Passed: clearSearchBarCacheForSheet_ membuang cache dengan benar');
+  console.log('✓ Test 18 Passed: clearSearchBarCacheForSheet_ menggugurkan cache via generasi (O(1))');
 }
 
 // ---------------------------------------------------------------------------
@@ -538,7 +553,8 @@ console.log('✓ Test 16 Passed: safeJsonForScript_ meng-escape </script>, &, <,
   const v2 = sb2.getSearchIndexVersion_(m2.sheet);
 
   assert.notStrictEqual(v1, v2, 'Versi index harus berubah saat lastRow berubah');
-  assert.ok(v1.startsWith('v3_'), 'Versi harus memuat versi skema cache');
+  assert.ok(/^v\d+_g\d+_/.test(v1),
+    'Versi harus memuat versi skema + nomor generasi, dapat: ' + v1);
 
   // Cache dari sheet pertama tidak boleh dipakai untuk sheet yang dimensinya beda
   sb1.searchKpmRows('bearing', 40);
@@ -565,4 +581,53 @@ console.log('✓ Test 16 Passed: safeJsonForScript_ meng-escape </script>, &, <,
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n✅ Semua 20 test Search Bar LULUS.\n');
+// Test 21: BUGFIX — edit isi sel TANPA mengubah jumlah baris harus
+//          menggugurkan cache. Versi lama memakai lastRow+lastColumn sebagai
+//          versi, sehingga edit sel tidak pernah menggugurkan cache dan
+//          pencarian menyajikan data basi sampai TTL habis.
+// ---------------------------------------------------------------------------
+{
+  const mockSheet = buildMockSheet('Lf Monitor', grid, { lastRow: 16, lastColumn: 28 });
+  const c = makeCacheService();
+  const docProps = new Map();
+  const sb = makeSandbox(mockSheet.sheet, c, { docProps });
+
+  // Populate cache
+  const before = sb.searchKpmRows('bearing 6205', 40);
+  assert.ok(before.results.length > 0, 'Pencarian awal harus menemukan hasil');
+
+  // Simulasikan user mengedit sel: isi berubah, dimensi TETAP.
+  mockSheet.state.rangeReads = 0;
+  sb.clearSearchBarCacheForSheet_(mockSheet.sheet); // dipanggil onEdit
+
+  const after = sb.searchKpmRows('bearing 6205', 40);
+  assert.ok(mockSheet.state.rangeReads >= 1,
+    'Setelah edit sel, index harus dibangun ulang (bukan memakai cache basi). ' +
+    'Dapat ' + mockSheet.state.rangeReads + ' read.');
+
+  // Dimensi tidak berubah — pastikan bukan dimensi yang menyelamatkan kita.
+  assert.strictEqual(mockSheet.sheet.getLastRow(), 16, 'lastRow tidak berubah pada skenario ini');
+  assert.ok(after.results.length > 0, 'Hasil tetap benar setelah rebuild');
+  console.log('✓ Test 21 Passed: BUGFIX edit-sel menggugurkan cache walau dimensi tetap');
+}
+
+// ---------------------------------------------------------------------------
+// Test 22: generasi tidak boleh naik hanya karena MEMBACA (read harus murni)
+// ---------------------------------------------------------------------------
+{
+  const mockSheet = buildMockSheet('Lf Monitor', grid, { lastRow: 16, lastColumn: 28 });
+  const c = makeCacheService();
+  const docProps = new Map();
+  const sb = makeSandbox(mockSheet.sheet, c, { docProps });
+
+  const g0 = sb.getSearchGeneration_(mockSheet.sheet);
+  sb.searchKpmRows('bearing', 40);
+  sb.searchKpmRows('autosol', 40);
+  const g1 = sb.getSearchGeneration_(mockSheet.sheet);
+
+  assert.strictEqual(g1, g0, 'Pencarian (read-only) TIDAK boleh menaikkan generasi cache');
+  console.log('✓ Test 22 Passed: pencarian tidak menaikkan generasi (cache tetap hidup)');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n✅ Semua 22 test Search Bar LULUS.\n');

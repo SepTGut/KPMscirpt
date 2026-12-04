@@ -218,7 +218,8 @@ for (const key of ['initialKeywordJson', 'sheetNameJson', 'keywordRangeJson', 'i
 assert.strictEqual(tpl.initialKeywordJson, '"bearing 6205"', 'initialKeywordJson harus JSON valid');
 assert.strictEqual(tpl.sheetNameJson, '"Lf Monitor"');
 assert.strictEqual(tpl.keywordRangeJson, '"J4:L5"');
-assert.ok(tpl.indexVersionJson.indexOf('v3_') !== -1, 'indexVersion harus memuat skema cache');
+assert.ok(/^"v\d+_g\d+_/.test(tpl.indexVersionJson),
+  'indexVersion harus memuat skema cache + generasi, dapat: ' + tpl.indexVersionJson);
 
 // clientIndex harus JSON valid dan berisi index yang bisa dipakai klien
 const clientIndex = JSON.parse(tpl.clientIndexJson);
@@ -229,17 +230,26 @@ assert.strictEqual(clientIndex.startRow, 10, 'startRow harus 10');
 assert.strictEqual(clientIndex.minScore, 300, 'minScore harus ikut dikirim');
 assert.ok(Array.isArray(clientIndex.columnLabels), 'columnLabels harus dikirim');
 
-// Setiap baris index harus punya bentuk yang dipakai klien: {r, c[], i[], d:{t,x}}
+// Setiap baris index harus punya bentuk yang dipakai klien: {r, m, c[], d:{t,x}}
 for (const row of clientIndex.rows.slice(0, 5)) {
   assert.strictEqual(typeof row.r, 'number', 'row.r harus number');
   assert.ok(Array.isArray(row.c), 'row.c harus array');
-  assert.ok(Array.isArray(row.i), 'row.i harus array');
-  assert.strictEqual(row.c.length, row.i.length, 'panjang c dan i harus sama');
+  assert.strictEqual(typeof row.m, 'string', 'row.m harus string bitmask');
+  assert.strictEqual(row.m.length, 28, 'bitmask harus 28 karakter (A..AB), dapat ' + row.m.length);
+  assert.ok(/^[01]+$/.test(row.m), 'bitmask hanya boleh 0/1: ' + row.m);
+  // Jumlah bit '1' harus sama dengan jumlah compact -> penunjuk kolom sinkron.
+  const ones = (row.m.match(/1/g) || []).length;
+  assert.strictEqual(row.c.length, ones, 'jumlah bit 1 harus = panjang c');
   assert.ok(row.d && typeof row.d.t === 'string' && typeof row.d.x === 'string', 'row.d harus {t,x}');
   // compact hanya boleh huruf kecil & angka
   for (const cp of row.c) assert.ok(/^[a-z0-9]+$/.test(cp), 'compact harus lowercase alfanumerik: ' + cp);
+  // Kolom label hyperlink (X=24, Y=25, Z=26, AB=28) harus SELALU '0'
+  for (const col of [24, 25, 26, 28]) {
+    assert.strictEqual(row.m.charAt(col - 1), '0',
+      'kolom ' + col + ' (label hyperlink konstan) tidak boleh diindeks');
+  }
 }
-console.log(`✓ Test 2 Passed: template ter-render, 5 variabel ter-inject, index ${clientIndex.rows.length} baris valid`);
+console.log(`✓ Test 2 Passed: template ter-render, 5 variabel ter-inject, index ${clientIndex.rows.length} baris valid (skema bitmask v4)`);
 
 // ---------------------------------------------------------------------------
 // Test 3: ukuran dialog sesuai permintaan (1120x800) & payload index wajar

@@ -99,6 +99,60 @@ Menu kustom di bilah atas Google Sheets menyediakan fungsi cepat:
 1. Buka menu **`⚡ Menu KPM ➔ 🛠️ Pemeliharaan & Format ➔ 🧹 Bersihkan Baris Kosong`**.
 2. Skrip akan memindai dan menghapus baris-baris kosong yang tidak memiliki No KPM, sehingga ukuran file spreadsheet tetap ringan dan cepat dimuat.
 
+### 6. Melipat & Membuka Kembali Bulan Tertua (Collapse / Expand)
+
+Fitur ini menyembunyikan seluruh baris milik **satu bulan tertua** agar pandangan tidak dibanjiri ribuan baris lama, lalu mengembalikannya dengan tepat. Karena tidak memiliki item menu, fungsi dijalankan dari **Apps Script Editor**.
+
+**Melipat (collapse):**
+
+1. Buka **Extensions ➔ Apps Script**.
+2. Pada daftar fungsi di toolbar, pilih **`collapseOldestMonth`**, lalu klik **Run**.
+3. Bulan tertua ditentukan otomatis dari kolom **B (`POST DATE`)**. Seluruh baris bulan tersebut disembunyikan, dan muncul notifikasi berisi jumlah baris serta rentang yang dilipat.
+
+**Membuka kembali (expand / undo):**
+
+1. Pilih fungsi **`expandCollapsedMonth`**, lalu klik **Run**.
+2. Hanya baris yang tadi dilipat oleh tool yang dibuka. Baris yang Anda sembunyikan manual **tidak** ikut terbuka.
+
+**Hal penting yang perlu diketahui:**
+
+| Situasi | Perilaku |
+| :--- | :--- |
+| Baris tanpa `POST DATE` | Tidak ikut disembunyikan — tidak bisa ditentukan bulannya. |
+| Ingin melipat bulan lain | Jalankan **`expandCollapsedMonth`** dulu, lalu jalankan **`collapseOldestMonth`** lagi. |
+| `collapseOldestMonth` dijalankan 2× tanpa undo | Ditolak dengan peringatan, agar lipatan pertama tidak hilang jejak. |
+| Baris lama tidak terlihat, data "hilang" | Data tidak hilang, hanya tersembunyi. Jalankan `expandCollapsedMonth`. |
+| Mencari KPM lewat Search Bar | Bila hasil pencarian berada di bulan terlipat, baris itu otomatis dibuka satu baris agar terlihat. |
+
+> [!NOTE]
+> Fitur ini **tidak mempercepat** pencarian. Search Bar membaca seluruh rentang baris termasuk yang tersembunyi, jadi waktu pencarian tetap sama. Manfaatnya murni untuk kenyamanan tampilan.
+
+### 7. Cakupan Pencarian (Scope Arsip) & Tombol "Cari semua arsip"
+
+Search Bar **tidak memuat seluruh riwayat** ke browser. Hanya **3 bulan terakhir** yang dimuat, ditambah aturan: bulan yang sedang dilipat (fitur nomor 6) otomatis dikeluarkan dari cakupan pencarian.
+
+Alasannya soal kecepatan. Pencarian yang seluruh datanya sudah ada di browser berjalan **tanpa jeda sama sekali** (0 round-trip). Kalau seluruh riwayat ikut dimuat, setiap ketikan memerlukan perjalanan ke server (±250ms), dan itu terasa lambat.
+
+**Cara tahu Anda sedang mencari dalam cakupan terbatas:**
+- Footer dialog menampilkan rentang, mis. `· Jan 2026 – Mar 2026`.
+- Bila tidak ada hasil, status menyarankan untuk mencoba tombol arsip.
+
+**Mencari data lama:**
+1. Ketik kata kunci seperti biasa.
+2. Klik tombol **`Cari semua arsip`** di kanan footer.
+3. Pencarian akan memindai **seluruh** baris (termasuk bulan yang tidak dimuat dan yang dilipat). Tombol berubah menjadi **`Batasi ke <rentang>`** untuk kembali ke mode cepat.
+
+| Situasi | Yang terjadi |
+| :--- | :--- |
+| Mencari KPM bulan ini | Cepat, tanpa jeda (data sudah di browser). |
+| Mencari KPM 5 bulan lalu | Tidak ketemu di mode cepat → klik `Cari semua arsip`. |
+| Bulan lama sudah dilipat (fitur 6) | Otomatis di luar cakupan; pakai `Cari semua arsip` bila perlu. |
+| Baris tanpa `POST DATE` | Selalu ikut dicari, tidak pernah dibuang dari cakupan. |
+| Semua bulan kebetulan dilipat | Cakupan tidak dikosongkan — otomatis memakai bulan terbaru. |
+
+> [!TIP]
+> Ingin cakupan lebih panjang? Ubah `SEARCH_DEFAULT_MONTH_WINDOW` di [`gas/SearchBar.gs`](../gas/SearchBar.gs). Nilai 3 dipilih agar payload tetap ringan (sekitar 80–240 KB untuk 3 bulan berisi).
+
 ---
 
 ## 🛡️ 3. Aturan Mutlak & Tips Anti-Error

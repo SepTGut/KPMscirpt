@@ -278,6 +278,10 @@ function fixFormat() {
   if (typeof invalidateMonitoringCache === "function") {
     invalidateMonitoringCache();
   }
+  // Fix Format mengubah isi banyak sel sekaligus -> index Search Bar wajib gugur.
+  if (typeof clearSearchBarCacheForSheet_ === "function") {
+    try { clearSearchBarCacheForSheet_(sheet); } catch (sbErr) { }
+  }
 
   var summaryMsg = "✓ Selesai! Berhasil menstandardisasi format " + numRows + " baris data.\n" +
     "- No LF Anchor: Digunakan sebagai patokan utama kelompok dokumen KPM.\n" +

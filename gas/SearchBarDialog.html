@@ -207,6 +207,22 @@
 
     #statusText.err { color: #c5221f; }
     #statusText.ok { color: #137333; }
+
+    /* Tombol jalan keluar dari scope arsip terbatas */
+    .scope-btn {
+      flex-shrink: 0;
+      margin-left: auto;
+      padding: 4px 10px;
+      font: inherit;
+      font-size: 11px;
+      color: var(--text);
+      background: transparent;
+      border: 1px solid var(--divider);
+      border-radius: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .scope-btn:hover { background: rgba(128, 128, 128, 0.12); }
   </style>
 </head>
 <body>
@@ -227,6 +243,8 @@
     <span id="sourceTag"></span>
     <span id="statusText"></span>
     <span id="countText"></span>
+    <button type="button" id="scopeBtn" class="scope-btn" style="display:none"
+      title="Cari juga di bulan-bulan yang tidak dimuat ke browser">&hellip;</button>
   </div>
 
   <script>
@@ -244,6 +262,7 @@
     var countText = document.getElementById('countText');
     var sourceTag = document.getElementById('sourceTag');
     var searchBox = document.getElementById('searchBox');
+    var scopeBtn = document.getElementById('scopeBtn');
 
     var currentResults = [];
     var activeIndex = -1;
@@ -351,6 +370,39 @@
     // dialog terbuka. Skoring di sini meniru skoring server.
 
     var CLIENT_READY = !!(CLIENT_INDEX && CLIENT_INDEX.rows && CLIENT_INDEX.rows.length);
+
+    // ---------------------------------------------------------------------
+    // SCOPE ARSIP
+    // ---------------------------------------------------------------------
+    // Index yang dikirim server hanya memuat beberapa bulan terakhir (default 3),
+    // dan bulan yang dilipat lewat collapseOldestMonth() otomatis dikecualikan.
+    // Ini menjaga payload tetap kecil sehingga semua ketikan tetap 0 round-trip.
+    //
+    // Konsekuensinya: pencarian lokal TIDAK mencakup seluruh riwayat. Karena itu
+    // UI wajib (a) memberi tahu cakupannya, dan (b) menyediakan jalan keluar
+    // "Cari semua arsip" yang memanggil server. Tanpa keduanya, user akan
+    // mengira data lama hilang.
+    var SCOPE_MONTHS = (CLIENT_INDEX && CLIENT_INDEX.scopeMonths) ? CLIENT_INDEX.scopeMonths : [];
+    var SCOPE_TOTAL_ROWS = (CLIENT_INDEX && CLIENT_INDEX.totalRows) ? CLIENT_INDEX.totalRows : 0;
+    var SCOPE_CLIENT_ROWS = (CLIENT_INDEX && CLIENT_INDEX.scopedRows) ? CLIENT_INDEX.scopedRows : 0;
+    var SCOPE_ACTIVE = !!(SCOPE_MONTHS.length);
+    var SEARCH_ALL_ARCHIVE = false;
+
+    function monthKeyLabel(key) {
+      if (!key) return '';
+      var y = Math.floor(key / 12);
+      var m = (key % 12) + 1;
+      var names = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+        'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+      return names[m - 1] + ' ' + y;
+    }
+
+    var SCOPE_LABEL = SCOPE_ACTIVE
+      ? (SCOPE_MONTHS.length === 1
+        ? monthKeyLabel(SCOPE_MONTHS[0])
+        : monthKeyLabel(SCOPE_MONTHS[SCOPE_MONTHS.length - 1]) +
+        ' – ' + monthKeyLabel(SCOPE_MONTHS[0]))
+      : '';
 
     function compactRaw(v) {
       if (v === null || v === undefined) return '';
@@ -490,13 +542,19 @@
       for (var r = 0; r < rows.length; r++) {
         var packed = rows[r];
         if (!packed) continue;
-        var compacts = packed.c, colIdx = packed.i;
-        var topScore = 0, topCol = 0;
+        // Skema index: m = bitmask 28 karakter ('1' = kolom punya nilai),
+        // c = array compact HANYA untuk kolom bertanda '1'.
+        var compacts = packed.c, mask = packed.m || '';
+        var topScore = 0, topCol = 0, ci = 0;
 
         for (var k = 0; k < compacts.length; k++) {
+          // Majukan penunjuk ke kolom bertanda '1' berikutnya.
+          while (ci < mask.length && mask.charAt(ci) !== '1') ci++;
+          var colNum = ci + 1;
+          ci++;
+
           var sc = scoreCompact(qVariants, tokenList, compacts[k], budget);
           if (sc <= 0) continue;
-          var colNum = colIdx[k];
           if (keyCols.indexOf(colNum) !== -1) sc = sc > 985 ? 1000 : sc + 15;
           if (sc > topScore) { topScore = sc; topCol = colNum; }
         }
@@ -691,7 +749,8 @@
       }
 
       // ---- Jalur cepat: pencarian penuh di klien (0 round-trip) ----
-      if (CLIENT_READY) {
+      // Hanya dipakai bila user TIDAK meminta pencarian seluruh arsip.
+      if (CLIENT_READY && !SEARCH_ALL_ARCHIVE) {
         var localRes = searchInClientIndex(keyword, 60);
         putCache(keyword, localRes);
         applyServerResponse(localRes, keyword, false);
@@ -744,7 +803,11 @@
       currentResults = (res && res.results) ? res.results : [];
 
       if (!currentResults.length) {
-        setStatus('');
+        var scopeSuffix = '';
+        if (SCOPE_ACTIVE && !SEARCH_ALL_ARCHIVE) {
+          scopeSuffix = ' pada ' + SCOPE_LABEL + '. Coba "Cari semua arsip".';
+        }
+        setStatus('Tidak ditemukan' + scopeSuffix);
         countText.textContent = '';
       } else if (fromCache) {
         setStatus(currentResults.length + ' hasil');
@@ -753,7 +816,8 @@
         setStatus(currentResults.length + ' ditampilkan');
         countText.textContent = (res.total || currentResults.length) +
           ' dari ' + (res.scannedRows || 0) + ' baris' +
-          (res.clientSide ? ' · lokal' : '');
+          (res.clientSide ? ' · lokal' : '') +
+          (res.clientSide && SCOPE_ACTIVE && !SEARCH_ALL_ARCHIVE ? ' · ' + SCOPE_LABEL : '');
       }
       renderResults(keyword);
     }
@@ -762,6 +826,33 @@
     input.addEventListener('focus', function () { searchBox.classList.add('focused'); });
     input.addEventListener('blur', function () { searchBox.classList.remove('focused'); });
     input.addEventListener('input', function () { runSearch(false); });
+
+    // Tombol "Cari semua arsip": keluar dari scope bulan terbatas dan minta
+    // server memindai SELURUH baris (termasuk bulan yang tidak dimuat & dilipat).
+    if (scopeBtn) {
+      if (SCOPE_ACTIVE) {
+        scopeBtn.style.display = 'inline-block';
+        scopeBtn.textContent = 'Cari semua arsip';
+        scopeBtn.title = 'Pencarian lokal hanya mencakup ' + SCOPE_LABEL +
+          ' (' + SCOPE_CLIENT_ROWS + ' dari ' + SCOPE_TOTAL_ROWS + ' baris). ' +
+          'Klik untuk memindai seluruh riwayat.';
+      }
+      scopeBtn.addEventListener('click', function () {
+        if (!SCOPE_ACTIVE) return;
+        SEARCH_ALL_ARCHIVE = !SEARCH_ALL_ARCHIVE;
+        if (SEARCH_ALL_ARCHIVE) {
+          scopeBtn.textContent = 'Batasi ke ' + SCOPE_LABEL;
+          scopeBtn.title = 'Kembali ke pencarian lokal cepat (0 round-trip).';
+          resultCache = {}; // cache lokal tidak mencakup arsip -> buang
+          runSearch(true);  // paksa panggil server
+        } else {
+          scopeBtn.textContent = 'Cari semua arsip';
+          scopeBtn.title = 'Pencarian lokal hanya mencakup ' + SCOPE_LABEL + '.';
+          resultCache = {};
+          runSearch(false);
+        }
+      });
+    }
 
     input.addEventListener('keydown', function (ev) {
       if (ev.key === 'ArrowDown') {

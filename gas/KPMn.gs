@@ -325,6 +325,13 @@ function onEdit(e) {
   var sheet = e.range.getSheet();
   var sheetName = sheet.getName().trim().toLowerCase();
 
+  // Setiap tulisan ke sheet monitor membuat index pencarian basi (isi sel bisa
+  // berubah tanpa mengubah jumlah baris). Naikkan generasi cache di sini —
+  // satu titik, mencakup edit sel tunggal maupun bulk.
+  if (typeof clearSearchBarCacheForSheet_ === 'function') {
+    try { clearSearchBarCacheForSheet_(sheet); } catch (sbErr) { }
+  }
+
   // Handle automatic QR code generation on Users / Pengguna sheet
   if (sheetName === "users" || sheetName === "pengguna" || sheetName === "user") {
     if (typeof ensureUserQrCodes === 'function') {

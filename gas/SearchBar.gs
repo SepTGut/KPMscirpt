@@ -47,8 +47,54 @@ var SEARCH_MIN_SCORE = 300;
 // Kolom yang dianggap "kunci" (bonus skor kecil agar hasil lebih relevan)
 var SEARCH_KEY_COLS = [3, 4, 5, 6, 14]; // C=No LF, D=Item, E=Kode, F=Spesifikasi, N=SN
 
+// Kolom sumber kunci bulan untuk partisi scope (B = POST DATE)
+var SEARCH_MONTH_COL = 2;
+
+// Jumlah bulan terakhir yang dimuat ke browser secara default.
+//
+// LATAR BELAKANG: mengirim SELURUH riwayat ke browser membuat payload membengkak
+// dan memaksa dialog jatuh ke mode hybrid (250ms per ketikan). Padahal KPM
+// berjalan kronologis — user hampir selalu mencari data terkini.
+//
+// Solusi: hanya N bulan terakhir yang dikirim ke klien (tetap 0 round-trip).
+// Bulan-bulan yang dilipat lewat collapseOldestMonth() otomatis di luar scope,
+// sehingga satu tindakan user mengendalikan dua hal sekaligus: tampilan sheet
+// DAN beban index pencarian.
+var SEARCH_DEFAULT_MONTH_WINDOW = 3;
+
+// Kolom yang isinya LABEL HYPERLINK KONSTAN pada setiap baris.
+//
+// Kolom ini berisi nilai yang sama persis di semua baris ("📷 Foto Asal",
+// "📷 Foto Tiba", "🗺️ Buka Rute Maps", "📸 Bukti Diterima") karena
+// createHyperlinkFormula() hanya mengganti URL, bukan teks labelnya.
+//
+// Mengindeksnya punya dua kerugian nyata:
+//   1. Membuang ~14% ukuran payload index untuk informasi nol.
+//   2. Lebih buruk: mencari kata "foto" atau "maps" mengembalikan SELURUH
+//      baris sebagai "hasil", membanjiri user dengan noise.
+// Kolom ini tetap ditampilkan di UI (ada di field "d"), hanya tidak dicari.
+var SEARCH_SKIP_COLS = [24, 25, 26, 28]; // X, Y, Z, AB
+
 // Versi skema cache. Naikkan bila format compact berubah agar cache lama diabaikan.
-var SEARCH_CACHE_VERSION = 'v3';
+//
+// v4: field "i" (array nomor kolom) diganti "m" (bitmask 28 karakter), dan
+//     kolom label hyperlink (SEARCH_SKIP_COLS) tidak lagi diindeks.
+var SEARCH_CACHE_VERSION = 'v4';
+
+// Key Document Property yang menyimpan "generasi" cache per sheet.
+//
+// LATAR BELAKANG (kenapa tidak memakai lastRow sebagai versi):
+// Versi lama memakai `lastRow + lastColumn`. Akibatnya, MENGEDIT sel (ubah
+// driver, status, PIC, spesifikasi) tidak mengubah versi sama sekali, sehingga
+// index cache tetap dianggap valid dan pencarian mengembalikan data BASI sampai
+// TTL 300 detik habis.
+//
+// Penggantinya: sebuah angka generasi yang dinaikkan setiap kali ada tulisan ke
+// sheet. Menaikkan satu property jauh lebih murah daripada menghapus ratusan
+// key cache, dan versi index langsung berubah sehingga cache lama otomatis
+// tidak terpakai (key-nya berbeda). Key lama akan kedaluwarsa sendiri via TTL.
+var SEARCH_GEN_PREFIX = 'SB_GEN_';
+
 // TTL cache index (detik). Grid besar di-cache lebih lama karena mahal dibaca.
 var SEARCH_CACHE_TTL = 300;
 // CacheService membatasi 100KB per key; sisakan margin aman.
@@ -99,18 +145,29 @@ function openSearchBar() {
   // Siapkan index untuk pencarian sisi klien bila ukurannya wajar.
   // Dengan index di klien, SEMUA ketikan berikutnya = 0 round-trip.
   var clientIndex = null;
+  var scopeInfo = { scopeMonths: [], excluded: [], hasPartition: false };
   try {
     var index = getSearchIndex_(target.sheet);
-    if (index && index.rows && index.rows.length > 0 &&
-      index.rows.length <= SEARCH_CLIENT_INDEX_MAX_ROWS) {
-      clientIndex = {
-        rows: index.rows,
-        columnLabels: index.columnLabels,
-        startRow: SEARCH_DATA_START_ROW,
-        minScore: SEARCH_MIN_SCORE,
-        keyCols: SEARCH_KEY_COLS,
-        version: getSearchIndexVersion_(target.sheet)
-      };
+    if (index && index.rows && index.rows.length > 0) {
+      // Batasi ke bulan yang relevan: buang bulan yang sedang dilipat, lalu
+      // ambil N bulan terakhir. Ini menjaga payload tetap kecil meski sheet
+      // menyimpan riwayat bertahun-tahun.
+      scopeInfo = resolveSearchMonthScope_(index, target.sheet);
+      var scopedRows = filterIndexRowsByMonths_(index.rows, scopeInfo.scopeMonths);
+
+      if (scopedRows.length <= SEARCH_CLIENT_INDEX_MAX_ROWS) {
+        clientIndex = {
+          rows: scopedRows,
+          columnLabels: index.columnLabels,
+          startRow: SEARCH_DATA_START_ROW,
+          minScore: SEARCH_MIN_SCORE,
+          keyCols: SEARCH_KEY_COLS,
+          version: getSearchIndexVersion_(target.sheet),
+          scopeMonths: scopeInfo.scopeMonths,
+          totalRows: index.rows.length,
+          scopedRows: scopedRows.length
+        };
+      }
     }
   } catch (idxErr) {
     Logger.log("SearchBar client index note: " + idxErr.message);
@@ -198,18 +255,23 @@ function searchKpmRows(query, limit) {
     var packed = rows[r];
     if (!packed) continue;
 
-    // Setiap baris = { c: [compact per kolom non-kosong], i: [indeks kolom] }
+    // Setiap baris = { m: bitmask kolom, c: [compact per kolom bertanda '1'] }
     var compacts = packed.c;
-    var colIdx = packed.i;
+    var mask = packed.m || '';
     var topScore = 0;
     var topCol = 0;
+    var ci = 0; // penunjuk bergerak ke dalam array compacts
 
     for (var k = 0; k < compacts.length; k++) {
+      // Majukan penunjuk ke kolom bertanda '1' berikutnya.
+      while (ci < mask.length && mask.charAt(ci) !== '1') ci++;
+      var colNumber = ci + 1; // 1-based
+      ci++;
+
       var cCompact = compacts[k];
       var score = searchScoreCompact_(qVariants, tokenList, cCompact, budget);
       if (score <= 0) continue;
 
-      var colNumber = colIdx[k];
       if (SEARCH_KEY_COLS.indexOf(colNumber) !== -1) {
         score = score > 985 ? 1000 : score + 15;
       }
@@ -272,6 +334,19 @@ function goToSearchRow(rowNumber) {
 
   var lastCol = Math.min(Math.max(sheet.getLastColumn(), 1), SEARCH_TOTAL_COLS);
   sheet.activate();
+
+  // Bila baris target sedang dilipat oleh collapseOldestMonth(), buka baris itu
+  // saja dulu — kalau tidak, setActiveRange mendarat di baris tak terlihat dan
+  // layar seolah tidak bergerak. State lipatan sengaja TIDAK diubah: baris yang
+  // sudah terlihat membuat showRows saat undo menjadi no-op yang aman.
+  try {
+    if (typeof isRowInCollapsedMonth === 'function' && isRowInCollapsedMonth(sheet, row)) {
+      sheet.showRows(row, 1);
+    }
+  } catch (unhideErr) {
+    // Kegagalan fitur lipatan tidak boleh memblokir navigasi pencarian.
+    Logger.log('goToSearchRow unhide note: ' + unhideErr.message);
+  }
 
   var rowRange = sheet.getRange(row, 1, 1, lastCol);
   sheet.setActiveRange(rowRange);
@@ -404,11 +479,146 @@ function columnLetter_(colNumber) {
 // ============================================
 
 /**
+ * Membaca nomor generasi cache untuk sebuah sheet (default 0 bila belum ada).
+ * @param {Sheet} sheet
+ * @return {number}
+ */
+function getSearchGeneration_(sheet) {
+  try {
+    var raw = PropertiesService.getDocumentProperties()
+      .getProperty(SEARCH_GEN_PREFIX + sheet.getSheetId());
+    var n = parseInt(raw, 10);
+    return isNaN(n) ? 0 : n;
+  } catch (e) {
+    Logger.log('getSearchGeneration_ note: ' + e.message);
+    return 0;
+  }
+}
+
+/**
+ * Menaikkan generasi cache sebuah sheet. Dipanggil setiap kali data di sheet
+ * berubah, sehingga index lama (key berbeda) tidak akan dipakai lagi.
+ *
+ * Ini pengganti loop `cache.remove()` yang lama (1.600 panggilan) — jauh lebih
+ * murah: 1 get + 1 set pada Document Properties.
+ *
+ * @param {Sheet} sheet
+ * @return {number} generasi baru
+ */
+function bumpSearchGeneration_(sheet) {
+  if (!sheet) return 0;
+  var next = getSearchGeneration_(sheet) + 1;
+  try {
+    PropertiesService.getDocumentProperties()
+      .setProperty(SEARCH_GEN_PREFIX + sheet.getSheetId(), String(next));
+  } catch (e) {
+    Logger.log('bumpSearchGeneration_ note: ' + e.message);
+  }
+  return next;
+}
+
+/**
+ * Menentukan bulan mana saja yang masuk "scope" pencarian klien.
+ *
+ * Aturannya:
+ *   1. Mulai dari daftar bulan yang tersedia (terbaru lebih dulu).
+ *   2. BUANG bulan yang sedang dilipat lewat collapseOldestMonth(). Ini yang
+ *      membuat satu tindakan user mengendalikan tampilan sheet sekaligus beban
+ *      index pencarian — sesuai keputusan desain.
+ *   3. Ambil maksimal SEARCH_DEFAULT_MONTH_WINDOW bulan terakhir dari sisanya.
+ *
+ * Bila partisi tidak tersedia (mis. baris tanpa POST DATE), kembalikan array
+ * kosong yang berarti "jangan partisi, kirim semua" — perilaku aman.
+ *
+ * @param {Object} index hasil buildSearchIndex_
+ * @param {Sheet} sheet
+ * @return {{scopeMonths: Array<number>, excluded: Array<number>, hasPartition: boolean}}
+ */
+function resolveSearchMonthScope_(index, sheet) {
+  var available = (index && index.months) ? index.months : [];
+  if (!available.length) {
+    return { scopeMonths: [], excluded: [], hasPartition: false };
+  }
+
+  // Bulan yang sedang dilipat (bila fitur RowFilter tersedia).
+  var collapsed = {};
+  if (sheet && typeof _loadCollapsedState_ === 'function') {
+    try {
+      var state = _loadCollapsedState_(sheet);
+      if (state && state.year && state.month) {
+        collapsed[state.year * 12 + (state.month - 1)] = 1;
+      }
+    } catch (e) {
+      Logger.log('resolveSearchMonthScope_ collapsed note: ' + e.message);
+    }
+  }
+
+  var eligible = [];
+  var excluded = [];
+  for (var i = 0; i < available.length; i++) {
+    if (collapsed[available[i]]) excluded.push(available[i]);
+    else eligible.push(available[i]);
+  }
+
+  // Bila SEMUA bulan dilipat (mis. hanya ada satu bulan dan dilipat), jangan
+  // kembalikan scope kosong — itu akan menyembunyikan seluruh data dari
+  // pencarian. Fallback ke bulan terbaru agar pencarian tetap berfungsi.
+  if (!eligible.length) {
+    eligible = available.slice(0, 1);
+    excluded = [];
+  }
+
+  var scope = eligible.slice(0, SEARCH_DEFAULT_MONTH_WINDOW);
+  // Bulan di luar jendela juga "excluded" — tapi tetap bisa dicari lewat server.
+  for (var j = SEARCH_DEFAULT_MONTH_WINDOW; j < eligible.length; j++) {
+    excluded.push(eligible[j]);
+  }
+
+  return {
+    scopeMonths: scope,
+    excluded: excluded,
+    hasPartition: true
+  };
+}
+
+/**
+ * Menyaring baris index agar hanya memuat bulan tertentu.
+ * @param {Array} rows
+ * @param {Array<number>} months daftar kunci bulan yang diizinkan
+ * @return {Array}
+ */
+function filterIndexRowsByMonths_(rows, months) {
+  if (!rows || !rows.length || !months || !months.length) return rows || [];
+  var allowed = {};
+  for (var i = 0; i < months.length; i++) allowed[months[i]] = 1;
+
+  var out = [];
+  for (var r = 0; r < rows.length; r++) {
+    var key = rows[r].k || 0;
+    // Baris tanpa kunci bulan (POST DATE kosong) tetap disertakan agar tidak
+    // hilang dari pencarian — tujuan fitur ini membuang beban, bukan data.
+    if (!key || allowed[key]) out.push(rows[r]);
+  }
+  return out;
+}
+
+/**
  * Versi index ringkas. Dipakai sebagai bagian cache key dan dikirim ke klien
  * supaya cache lokal otomatis gugur saat data sheet berubah.
+ *
+ * Mengandung TIGA hal:
+ *   1. versi skema (naik bila format compact berubah)
+ *   2. generasi (naik setiap ada tulisan ke sheet)
+ *   3. dimensi sheet (jaring pengaman bila generasi tidak ter-bump)
+ *
+ * Dimensi saja TIDAK cukup: mengedit isi sel tidak mengubah jumlah baris,
+ * sehingga index basi akan terus dipakai. Itu bug yang diperbaiki di sini.
  */
 function getSearchIndexVersion_(sheet) {
-  return SEARCH_CACHE_VERSION + '_' + sheet.getLastRow() + '_' + sheet.getLastColumn();
+  return SEARCH_CACHE_VERSION +
+    '_g' + getSearchGeneration_(sheet) +
+    '_' + sheet.getLastRow() +
+    '_' + sheet.getLastColumn();
 }
 
 /**
@@ -519,11 +729,19 @@ function splitIntoChunks_(str, maxBytes) {
  * Membangun index pencarian dari sheet (SATU kali baca grid).
  *
  * Struktur per baris:
- *   { r: offset dari baris 10, c: [compact per kolom non-kosong], i: [nomor kolom],
+ *   { r: offset dari baris 10,
+ *     k: kunci bulan (mis. 202601) untuk partisi scope,
+ *     m: bitmask 28 karakter '0'/'1' -> kolom mana yang punya nilai,
+ *     c: [compact HANYA untuk kolom bertanda '1'],
  *     d: teks tampilan }
  *
- * Hanya kolom non-kosong yang disimpan, sehingga baris dengan sedikit isi
- * tidak memakan ruang sebanyak 28 kolom penuh.
+ * Kenapa bitmask, bukan array nomor kolom?
+ * Versi lama menyimpan `i: [3, 4, 5, ...]` — array angka yang bisa disimpulkan
+ * kembali dari posisi bit di `m`. Menghapusnya memangkas ~15% ukuran payload
+ * dan membuat struktur lebih rapat. Kolom di SEARCH_SKIP_COLS selalu '0'.
+ *
+ * Field `k` (kunci bulan) dipakai untuk mempartisi index per bulan sehingga
+ * dialog hanya perlu mengirim bulan yang relevan ke browser.
  */
 function buildSearchIndex_(sheet, lastRow, lastCol) {
   var numRows = lastRow - SEARCH_DATA_START_ROW + 1;
@@ -533,25 +751,36 @@ function buildSearchIndex_(sheet, lastRow, lastCol) {
   var rows = [];
   var tokenSet = {};
   var tokens = [];
+  var monthSet = {};
 
   for (var r = 0; r < grid.length; r++) {
     var values = grid[r];
+    var maskChars = [];
     var compacts = [];
-    var colIdx = [];
     var empty = true;
 
-    for (var c = 0; c < values.length; c++) {
+    for (var c = 0; c < SEARCH_TOTAL_COLS; c++) {
+      var colNumber = c + 1;
+
+      // Kolom label hyperlink konstan: tidak pernah diindeks.
+      if (SEARCH_SKIP_COLS.indexOf(colNumber) !== -1) {
+        maskChars.push('0');
+        continue;
+      }
+
       var raw = values[c];
-      if (raw === null || raw === undefined) continue;
+      if (raw === null || raw === undefined) { maskChars.push('0'); continue; }
       var text = String(raw);
-      if (!text) continue;
+      if (!text) { maskChars.push('0'); continue; }
+
       empty = false;
-      if (text.length > SEARCH_MAX_CELL_LEN) continue;
+      if (text.length > SEARCH_MAX_CELL_LEN) { maskChars.push('0'); continue; }
 
       var compact = searchCompactRaw_(text);
-      if (!compact) continue;
+      if (!compact) { maskChars.push('0'); continue; }
+
+      maskChars.push('1');
       compacts.push(compact);
-      colIdx.push(c + 1);
 
       // Kumpulkan token untuk saran cepat di klien (mis. kata yang sering muncul)
       if (compact.length >= 3 && compact.length <= 24 && tokens.length < 400) {
@@ -564,15 +793,39 @@ function buildSearchIndex_(sheet, lastRow, lastCol) {
 
     if (empty || !compacts.length) continue;
 
+    // Kunci bulan diambil dari kolom B (POST DATE) memakai parser yang SAMA
+    // dengan RowFilter.gs, sehingga konsep "bulan" hanya punya satu definisi.
+    var monthKey = 0;
+    if (typeof _parsePostDateToMonthKey_ === 'function') {
+      var parsed = _parsePostDateToMonthKey_(values[SEARCH_MONTH_COL - 1]);
+      if (parsed) monthKey = parsed.key;
+    }
+    if (monthKey) monthSet[monthKey] = 1;
+
     rows.push({
       r: r,
+      k: monthKey,
+      m: maskChars.join(''),
       c: compacts,
-      i: colIdx,
       d: buildSearchDisplay_(values)
     });
   }
 
-  return { rows: rows, tokens: tokens, columnLabels: columnLabels };
+  // Daftar bulan yang tersedia, terurut dari yang terbaru.
+  var months = [];
+  for (var mk in monthSet) {
+    if (Object.prototype.hasOwnProperty.call(monthSet, mk)) {
+      months.push(parseInt(mk, 10));
+    }
+  }
+  months.sort(function (a, b) { return b - a; });
+
+  return {
+    rows: rows,
+    tokens: tokens,
+    columnLabels: columnLabels,
+    months: months
+  };
 }
 
 /**
@@ -630,39 +883,35 @@ function readSearchHeaderLabels_(sheet, lastCol) {
 
 /**
  * Membersihkan cache index Search Bar. Panggil ini setelah data sheet berubah
- * secara massal (mis. import/salin-tempel besar) agar hasil pencarian segar.
+ * agar hasil pencarian segar.
+ *
+ * Implementasi sekarang O(1): cukup menaikkan nomor generasi, sehingga semua
+ * key index lama (= memuat generasi lama di namanya) tidak akan pernah dipakai
+ * lagi. Key lama dibiarkan kedaluwarsa sendiri lewat TTL.
+ *
+ * SEBELUMNYA fungsi ini melakukan cache.remove() dalam loop 64 x 25 = 1.600
+ * panggilan, dan — lebih parah — tidak pernah dipanggil dari mana pun sehingga
+ * pencarian bisa menyajikan data basi.
  */
 function clearSearchBarCache_() {
   try {
-    var sheet = resolveSearchSheet_();
-    clearSearchBarCacheForSheet_(sheet.sheet);
+    var target = resolveSearchSheet_();
+    clearSearchBarCacheForSheet_(target.sheet);
   } catch (e) {
     Logger.log("clearSearchBarCache_ note: " + e.message);
   }
 }
 
 /**
- * Versi yang menerima sheet langsung (dipakai onEdit / fixFormat bila perlu).
+ * Versi yang menerima sheet langsung. Dipakai onEdit serta seluruh jalur tulis
+ * KPM (create/update/archive/fixFormat) agar index pencarian ikut segar.
+ *
+ * @param {Sheet} sheet
+ * @return {number} generasi baru (0 bila sheet tidak valid)
  */
 function clearSearchBarCacheForSheet_(sheet) {
-  if (!sheet) return;
-  try {
-    var cache = CacheService.getScriptCache();
-    var base = 'SB_' + SEARCH_CACHE_VERSION + '_' + sheet.getSheetId() + '_';
-    // Hapus meta + potongan untuk beberapa variasi versi (lastRow/lastCol berubah).
-    var lastRow = sheet.getLastRow();
-    var lastCol = sheet.getLastColumn();
-    for (var dr = -3; dr <= 60; dr++) {
-      var version = SEARCH_CACHE_VERSION + '_' + (lastRow + dr) + '_' + lastCol;
-      var prefix = base + version;
-      cache.remove(prefix + '_n');
-      for (var c = 0; c < 24; c++) {
-        cache.remove(prefix + '_' + c);
-      }
-    }
-  } catch (e) {
-    Logger.log("clearSearchBarCacheForSheet_ note: " + e.message);
-  }
+  if (!sheet) return 0;
+  return bumpSearchGeneration_(sheet);
 }
 
 // ============================================

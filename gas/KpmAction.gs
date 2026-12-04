@@ -274,6 +274,10 @@ function validateAndCreateKpm(params) {
   }
 
   invalidateMonitoringCache();
+  // Index Search Bar juga harus gugur agar KPM baru langsung bisa ditemukan.
+  if (typeof clearSearchBarCacheForSheet_ === "function") {
+    try { clearSearchBarCacheForSheet_(sheet); } catch (sbErr) { }
+  }
 
   return {
     kpmId: nomorBaruStr,
@@ -556,6 +560,10 @@ function validateAndUpdateStatus(params) {
   }
 
   invalidateMonitoringCache();
+  // Index Search Bar juga harus gugur: isi sel berubah walau jumlah baris tetap.
+  if (typeof clearSearchBarCacheForSheet_ === "function") {
+    try { clearSearchBarCacheForSheet_(sheet); } catch (sbErr) { }
+  }
 
   return {
     kpmId: nomorKPM,

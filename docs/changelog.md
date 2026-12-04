@@ -24,6 +24,107 @@ Dokumentasi historis lengkap mengenai evolusi arsitektur, refaktorisasi kode, pe
 
 ---
 
+### [Unreleased] - 2026-12-04
+
+#### ⚡ Optimasi Kecepatan Pencarian (Search Bar v4)
+
+Tiga perbaikan berurutan, dari yang paling mendesak. Semuanya berangkat dari
+satu temuan pengukuran: **92% waktu pencarian habis di round-trip
+klien→server (250ms per panggilan), bukan di CPU** (CPU hanya 4%). Karena itu
+optimasi algoritma skoring tidak akan berarti — yang menentukan adalah
+*apakah pencarian berjalan sepenuhnya di browser* (0 round-trip) atau hybrid.
+
+- **1. Perbaikan Cache Invalidation (bug korektnes)**:
+  - *Masalah:* versi index dihitung dari `lastRow + lastColumn`
+    ([`getSearchIndexVersion_`](../gas/SearchBar.gs)). Mengedit ISI sel (ubah
+    driver, status, PIC, spesifikasi) tidak mengubah jumlah baris, sehingga
+    index cache tetap dianggap valid dan pencarian menyajikan **data basi
+    hingga TTL 300 detik habis**.
+  - *Masalah kedua:* `clearSearchBarCacheForSheet_()` tidak pernah dipanggil
+    dari mana pun (tidak ada caller di `onEdit` maupun jalur tulis KPM).
+  - *Solusi:* diganti mekanisme **generasi cache** yang disimpan di Document
+    Properties (`SB_GEN_<sheetId>`). Setiap tulisan menaikkan satu angka, dan
+    angka itu ikut masuk ke nama key index sehingga cache lama otomatis tidak
+    terpakai.
+  - *Efek samping positif:* invalidasi turun dari **1.600 panggilan
+    `cache.remove()`** (loop 64 × 25) menjadi **1 get + 1 set**.
+  - Invalidasi kini terpasang di: `onEdit`, `validateAndCreateKpm`,
+    `validateAndUpdateStatus`, dan `fixFormat`.
+- **2. Pemangkasan Payload Index 19%**:
+  - *Masalah:* index berukuran 501 byte/baris. Komposisinya: `c` 58%, `d` 26%,
+    `i` (nomor kolom) 15%.
+  - *Solusi a —* kolom **X, Y, Z, AB tidak lagi diindeks** (`SEARCH_SKIP_COLS`).
+    Keempat kolom ini berisi label hyperlink **konstan** di semua baris
+    ("📷 Foto Asal", "📷 Foto Tiba", "🗺️ Buka Rute Maps", "📸 Bukti Diterima")
+    karena `createHyperlinkFormula()` hanya mengganti URL. Selain membuang
+    payload, ini juga menghilangkan noise nyata: mencari kata "foto" atau
+    "maps" dulu mengembalikan **seluruh baris** sebagai hasil.
+  - *Solusi b —* field `i` (array nomor kolom) diganti field `m` berupa
+    **bitmask 28 karakter** `'0'/'1'`. Nomor kolom disimpulkan dari posisi bit.
+  - *Hasil terukur:* **501 → 404 byte/baris (−19,3%)**. Pada anggaran payload
+    yang sama, kapasitas mode klien naik dari 3.000 → **3.717 baris (+24%)**.
+- **3. Partisi Index per Bulan (scope adaptif)**:
+  - *Masalah:* mengirim SELURUH riwayat ke browser membuat payload membengkak
+    seiring waktu, dan di atas ambang 3.000 baris dialog jatuh ke mode hybrid
+    (250ms **per ketikan**). Ini yang disebut "cliff" performa.
+  - *Solusi:* index kini membawa kunci bulan per baris (`k`, dari kolom B
+    memakai parser yang **sama** dengan `RowFilter.gs`). Dialog hanya menerima
+    `SEARCH_DEFAULT_MONTH_WINDOW = 3` bulan terakhir. Data lama tetap bisa
+    dicari lewat tombol **"Cari semua arsip"** yang memanggil server.
+  - *Integrasi dengan collapse:* bulan yang dilipat lewat
+    `collapseOldestMonth()` **otomatis keluar dari scope pencarian**. Satu
+    tindakan user mengendalikan dua hal sekaligus — tampilan sheet *dan* beban
+    index — sesuai keputusan desain.
+  - *Hasil terukur:* pada 12.000 baris, payload klien tetap **473 KB (3 bulan)
+    dan tetap 0 round-trip** — sebelumnya 4.892 KB dan hybrid.
+- **Pengaman Anti-Kehilangan Data**:
+  - Baris tanpa `POST DATE` **tetap** disertakan dalam scope (tidak bisa
+    ditentukan bulannya, jadi tidak boleh dibuang).
+  - Bila **semua** bulan kebetulan dilipat, scope tidak dibiarkan kosong —
+    fallback ke bulan terbaru agar pencarian tidak kehilangan seluruh data.
+  - UI wajib memberi tahu cakupan ("· Jan 2026 – Mar 2026") dan menyediakan
+    jalan keluar lewat tombol "Cari semua arsip".
+- **Pengujian**:
+  - `scripts/test_search_scope.mjs` (7 test) — partisi, integrasi collapse,
+    baris tanpa tanggal, kondisi semua-bulan-dilipat, dan konsistensi parser.
+  - `test_search_bar.mjs` naik ke 22 test, termasuk regresi bugfix
+    **"edit sel tanpa ubah jumlah baris harus menggugurkan cache"** (Test 21)
+    dan "pencarian tidak boleh menaikkan generasi" (Test 22).
+  - Benchmark baru: `bench_index_payload.mjs` (ukuran payload),
+    `bench_index_optimize.mjs` (dampak kandidat), `bench_search_e2e.mjs`
+    (waktu ketik end-to-end).
+
+---
+
+#### 🗂️ Month Row Filter — Collapse & Expand Bulan Tertua (`RowFilter.gs`)
+
+- **Fitur Baru**:
+  - `collapseOldestMonth()` menyembunyikan seluruh baris data milik **satu bulan tertua** pada sheet monitor, ditentukan otomatis dari kolom B (`POST DATE`).
+  - `expandCollapsedMonth()` adalah kebalikannya (*undo*): membuka kembali **tepat** rentang baris yang tadi disembunyikan.
+  - Keduanya dipanggil manual dari Apps Script Editor. Tidak ada item menu dan tidak ada action API baru — fitur murni operasi tampilan spreadsheet.
+- **Deteksi Bulan yang Tangguh**:
+  - Helper `_parsePostDateToMonthKey_()` menangani **dua format** isi kolom B yang hidup berdampingan di sheet ini: objek `Date` asli (ditulis `DummyData.gs`) dan string `"dd/MM/yyyy HH:mm:ss"` (ditulis `KpmAction.gs`). Format ISO `yyyy-MM-dd` juga dikenali sebagai cadangan.
+  - Bulan tertua dipilih berdasarkan **nilai**, bukan urutan baris, dan dibandingkan lewat kunci numerik `year * 12 + (month - 1)` sehingga urutan lintas tahun (Des 2025 vs Jan 2026) tetap benar.
+  - Baris dengan Post Date kosong atau tidak dapat diurai **tidak** ikut disembunyikan, karena tidak bisa diatribusikan ke bulan mana pun.
+- **Zero Single-Cell Loop**:
+  - `_toContiguousRanges_()` menggabungkan baris berurutan menjadi rentang, sehingga `hideRows()`/`showRows()` dipanggil **per rentang**, bukan per baris. 30 baris sebulan = 1 panggilan API, sesuai aturan di [`.agents/rules/gas_best_practices.md`](../.agents/rules/gas_best_practices.md).
+  - Pembacaan Post Date dilakukan dalam satu batch `getRange(...).getValues()`.
+- **State Persisten & Aman**:
+  - Rentang yang disembunyikan dicatat di Document Properties (`COLLAPSED_MONTH_RANGES_V1`), lengkap dengan `sheetId`, label bulan, `rowCount`, dan timestamp, sehingga undo tetap akurat setelah spreadsheet ditutup.
+  - `collapseOldestMonth()` **menolak** dijalankan saat masih ada lipatan aktif — mencegah state tertimpa yang akan membuat baris tersembunyi tak bisa dipulihkan.
+  - Saat undo, rentang di-*clamp* ke `getMaxRows()`, sehingga tidak error bila user sempat menghapus/menyisipkan baris setelah collapse.
+  - Hanya membuka baris yang dicatat tool; baris yang user sembunyikan manual tidak tersentuh.
+- **Integrasi Search Bar**:
+  - `goToSearchRow()` ([`SearchBar.gs`](../gas/SearchBar.gs)) membuka satu baris lebih dulu bila baris target sedang terlipat. Tanpa ini, memilih hasil pencarian akan mendarat di baris tak terlihat dan layar seolah tidak bergerak.
+  - Kegagalan fitur lipatan sengaja tidak memblokir navigasi (dibungkus `try/catch`).
+- **Catatan Penting Soal Performa**:
+  - Fitur ini **bukan** optimasi kecepatan pencarian. `buildSearchIndex_()` membaca rentang kontigu via `getDisplayValues()`, dan fungsi tersebut tetap mengembalikan baris tersembunyi — sehingga waktu pencarian tidak berubah.
+  - Manfaatnya murni **UX**: pandangan user tidak dibanjiri ribuan baris bulan lama.
+- **Pengujian**:
+  - Suite baru `scripts/test_row_filter.mjs` (13 test) mencakup: deteksi campuran tipe sel, pemilihan berdasarkan nilai, pengabaian Post Date kosong, jaminan satu panggilan `hideRows` per rentang, bulan terpecah dua blok, undo dengan rentang identik, undo tanpa state, collapse ganda, siklus collapse→expand→collapse, sheet monitor tidak ditemukan, akurasi `isRowInCollapsedMonth()`, perbandingan lintas tahun, dan unit test `_toContiguousRanges_`.
+  - Didaftarkan sebagai `npm run test:rowfilter` dan disertakan dalam rantai `npm test` (CI otomatis mencakup).
+
+---
 ### [v1P] - 2026-09-07
 #### 🚀 Rilis Resmi Produksi (Production Ready Milestone)
 - **UI/UX Overhaul Menyeluruh**:
