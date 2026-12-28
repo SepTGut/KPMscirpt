@@ -8,19 +8,17 @@ Dokumen ini adalah panduan resmi operasional Google Sheets untuk **Sistem Pemant
 
 Buku kerja Google Sheets KPM terdiri dari 4 sheet utama:
 
-### 1. `KPM Monitor` (Sheet Utama Pemantauan)
-- **Fungsi**: Merekam transaksi pengiriman KPM secara kronologis dari status antri hingga selesai diterima di workshop tujuan.
-- **Header Kolom**:
-  - **No. KPM**: Nomor unik dokumen (contoh: `001/KPM-LF/IX/2026`).
-  - **Tanggal & Jam**: Waktu keberangkatan atau penerbitan surat jalan.
-  - **Lokasi Berangkat**: Workshop asal (`Candi Sewu`, `Tiron`, `Sukosari`, `Remul`).
-  - **Lokasi Tiba**: Workshop tujuan pengiriman.
-  - **Driver**: Nama pengemudi yang membawa armada (harus terdaftar di sheet `Users`).
-  - **Status**: Alur status otomatis (`Antri` ➔ `Jalan` ➔ `Tiba` ➔ `Diterima`).
-  - **URL Bukti Muat & Tiba**: Tautan foto Google Drive yang diunggah oleh driver melalui aplikasi ponsel (Kolom X & Y).
-  - **GPS Tracking**: Koordinat latitude, longitude, rute Google Maps saat berangkat/tiba (Kolom Z).
-  - **Penerima**: Nama personil yang menerima barang di lokasi (Kolom AA).
-  - **Foto Diterima**: Tautan foto Google Drive bukti serah terima barang saat konfirmasi (Kolom AB).
+### 1. `Lf Monitor` (Sheet Utama Pemantauan — Alias: `KPM Monitor 2026` / `KPM Monitor`)
+- **Fungsi**: Merekam transaksi pengiriman KPM secara kronologis dari status `Baru Dibuat` / `Belum Berangkat` hingga `Tiba` dan `Selesai` (Kolom A–AB).
+- **Header Kolom Utama**:
+  - **No LF** (Kolom C): Nomor unik dokumen 3-digit (contoh: `001/PPO/LF/IX/2026`).
+  - **Post Date** (Kolom B): Tanggal & jam posting KPM.
+  - **WS Awal & WS Tujuan** (Kolom Q & R): Workshop asal dan tujuan pengiriman (`Candi Sewu`, `Tiron`, `Sukosari`, `Remul`).
+  - **Driver** (Kolom S): Nama pengemudi yang membawa armada (terdaftar di sheet `Users`).
+  - **Status Tracking** (Kolom W): Alur status otomatis (`Baru Dibuat` ➔ `Belum Berangkat` ➔ `Jalan` ➔ `Tiba` ➔ `Selesai`).
+  - **Foto Berangkat & Foto Tiba** (Kolom X & Y): Tautan foto Google Drive yang diunggah oleh driver.
+  - **GPS Track** (Kolom Z): Tautan rute Google Maps / Live Track.
+  - **Penerima & Foto Diterima** (Kolom AA & AB): Nama penerima barang di lokasi tujuan dan tautan foto bukti serah terima.
 
 ### 2. `DataBase` (Master Data Suku Cadang & Material)
 - **Fungsi**: Katalog suku cadang dan material untuk auto-fill saat pembuatan surat KPM.
@@ -42,8 +40,8 @@ Buku kerja Google Sheets KPM terdiri dari 4 sheet utama:
   - **WhatsApp**: Nomor telepon aktif untuk koordinasi.
   - **QR Token**: Token acak aman untuk fitur kartu tanda pengenal QR Login.
 
-### 4. `Recipients` (Daftar Penerima)
-- **Fungsi**: Daftar PIC resmi per workshop yang berwenang menandatangani dan memverifikasi serah terima barang.
+### 4. `Penerima` (Daftar Penerima — Alias: `Recipients`)
+- **Fungsi**: Daftar PIC resmi per workshop yang berwenang memverifikasi serah terima barang di halaman QR penerima.
 
 ---
 
@@ -71,9 +69,9 @@ Menu kustom di bilah atas Google Sheets menyediakan fungsi cepat:
 ```
 
 ### 1. Mencetak Dokumen KPM Cetak Fisik
-1. Pada sheet `KPM Monitor`, klik salah satu sel pada baris data KPM yang ingin dicetak.
+1. Pada sheet `Lf Monitor` (atau alias `KPM Monitor 2026`), klik salah satu sel pada baris data KPM yang ingin dicetak.
 2. Klik menu **`⚡ Menu KPM ➔ 🖨️ Cetak Dokumen KPM`**.
-3. Jendela pop-up pratinjau cetak akan muncul dalam format **Letter Landscape** (15 baris per lembar, lengkap dengan barcode/QR Code KPP).
+3. Jendela pop-up pratinjau cetak akan muncul dalam format **Letter Landscape** (15 baris per lembar, lengkap dengan Triple QR Code KPM).
 4. Klik tombol **`PRINT DOKUMEN`** untuk mencetak ke printer fisik atau simpan sebagai file PDF.
 
 ### 2. Mencetak Kartu ID & QR Auto-Login Pengguna
@@ -87,13 +85,13 @@ Menu kustom di bilah atas Google Sheets menyediakan fungsi cepat:
 2. Anda dapat mengubah pola penomoran dokumen menggunakan tag dinamis:
    - `{no}` = Nomor urut (otomatis 3 digit: 001, 002).
    - `{month}` = Bulan romawi saat ini (I, II, III, ..., XII).
-   - `{year}` = Tahun 4 digit (2026).
+   - `{year}` = Tahun 4 digit dinamis (mis. `2026`).
 3. Lihat kotak **Live Preview** untuk memastikan format telah sesuai sebelum menekan tombol simpan.
 
 ### 4. Merapikan Format Sheet (Fix Format)
-1. Jika tampilan sheet terlihat tidak rapi, font berubah, atau angka nomor urut kehilangan leading zero (misal `1` bukannya `001`).
+1. Jika tampilan sheet terlihat tidak rapi, font berubah, atau angka nomor urut kehilangan leading zero (misal `1` bukannya `001`) atau tahun salah akibat drag-fill.
 2. Klik menu **`⚡ Menu KPM ➔ 🛠️ Pemeliharaan & Format ➔ 📐 Perbaiki Format Sheet (Fix Format)`**.
-3. Skrip otomatis menata ulang border tabel, perataan tengah teks, font, dan format nomor standar.
+3. Skrip otomatis menata ulang border tabel, perataan teks, font, normalisasi nomor 3-digit, dan menentukan tahun yang benar secara dinamis dari `POST DATE` / grup baris (`resolveExpectedYearForRow_`). *(Untuk membersihkan properti audit/rate-limit lama di Script Properties, admin IT dapat menjalankan `cleanupUnusedScriptProperties` dari Apps Script Editor).*
 
 ### 5. Membersihkan Baris Kosong (Clean Orphaned Rows)
 1. Buka menu **`⚡ Menu KPM ➔ 🛠️ Pemeliharaan & Format ➔ 🧹 Bersihkan Baris Kosong`**.
@@ -168,7 +166,7 @@ Alasannya soal kecepatan. Pencarian yang seluruh datanya sudah ada di browser be
 | Semua bulan kebetulan dilipat | Cakupan tidak dikosongkan — otomatis memakai bulan terbaru. |
 
 > [!TIP]
-> Ingin cakupan lebih panjang? Ubah `SEARCH_DEFAULT_MONTH_WINDOW` di [`gas/SearchBar.gs`](../gas/SearchBar.gs). Nilai 3 dipilih agar payload tetap ringan (sekitar 80–240 KB untuk 3 bulan berisi).
+> Ingin cakupan lebih panjang? Ubah `SEARCH_DEFAULT_MONTH_WINDOW` di [`apps/gas/SearchBar.gs`](../apps/gas/SearchBar.gs). Nilai 3 dipilih agar payload tetap ringan (sekitar 80–240 KB untuk 3 bulan berisi).
 
 ---
 
@@ -176,10 +174,10 @@ Alasannya soal kecepatan. Pencarian yang seluruh datanya sudah ada di browser be
 
 | Yang Harus Dilakukan (DO) | Yang Dilarang Keras (DON'T) |
 |---|---|
-| ✅ Gunakan format tanggal standar ISO (`YYYY-MM-DD`) atau `DD/MM/YYYY`. | ❌ **JANGAN** mengubah nama tab sheet (`KPM Monitor`, `DataBase`, `Users`, `Recipients`). |
+| ✅ Gunakan format tanggal standar ISO (`YYYY-MM-DD`) atau `DD/MM/YYYY`. | ❌ **JANGAN** mengubah nama tab sheet (`Lf Monitor`, `DataBase`, `Users`, `Penerima`). |
 | ✅ Input Kode Material sesuai yang ada di sheet `DataBase` agar validasi bekerja. | ❌ **JANGAN** memindahkan atau menghapus kolom header utama pada baris 1-4. |
 | ✅ Jalankan `Perbaiki Format Sheet` secara berkala untuk menjaga kerapian grid. | ❌ **JANGAN** mengedit status pengiriman manual saat armada sedang berjalan di jalan. |
 | ✅ Simpan cadangan data (backup) spreadsheet secara berkala. | ❌ **JANGAN** memasukkan formula dinamis array berat ke dalam sel transaksi logistik. |
 
 ---
-*Buku Panduan KPM Line Feeding &copy; 2026. Diperbarui secara otomatis.*
+*Buku Panduan KPM Line Feeding. Diperbarui 2026-12-22.*

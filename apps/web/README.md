@@ -2,6 +2,9 @@
 
 Aplikasi Web Terpadu Logistik Line Feeding KPM (Kartu Pengantar Material) berbasis **Vue 3 + Vite**, terintegrasi dengan Google Apps Script backend dan Firebase Realtime Database.
 
+> [!WARNING]
+> **Status Deployment Vercel:** Situs produksi sebelumnya (`https://lnfd.vercel.app`) sedang dinonaktifkan (`HTTP 404`). Untuk menghidupkan kembali atau menjalankan di Docker lokal (`server.mjs`), lihat [`../../docs/REHOST_WEB.md`](../../docs/REHOST_WEB.md).
+
 ---
 
 ## 🌟 Modul & Menu Navigasi
@@ -28,6 +31,7 @@ Aplikasi ini menyatukan portal operasional logistik kantor dan portal pengemudi 
 - Orientasi rotasi ikon truk mengikuti sudut hadap aktual (*heading degrees*).
 - Jejak lintasan dinamis (*breadcrumb polyline*) merekam rute perjalanan pengemudi.
 - Penanda 4 Workshop Utama dan mode simulasi armada untuk demonstrasi/testing.
+- Tahun copyright di `LoginScreen.vue` menyesuaikan tahun berjalan secara otomatis, dan jalur akses IT (`verifyMasterHash`) memakai token sesi `kpm_master_session` tanpa ketergantungan `VITE_ADMIN_TOKEN` di sisi browser.
 
 ### 4. 👥 Kelola Pengguna (`adminView: 'users'`)
 *(Khusus untuk peran IT dan Super Admin)*
@@ -51,12 +55,17 @@ Aplikasi ini menyatukan portal operasional logistik kantor dan portal pengemudi 
 - Tombol 1-klik navigasi turn-by-turn langsung membuka aplikasi Google Maps ke workshop tujuan.
 - Pengambilan foto bukti muat & bongkar dengan kompresi otomatis (<150KB) untuk efisiensi kuota.
 - Background Geolocation Tracker yang mengalirkan koordinat GPS ke Firebase saat status *"Berangkat"*.
+- **Inisiasi Keberangkatan Batch**: Pengemudi dapat mencentang banyak KPM sekaligus dalam 1 armada truk dan mengajukan verifikasi Gate Out secara bersamaan.
 - **Alur Serah Terima QR Code Tiba**: Saat status beralih ke "Tiba", driver mengambil foto bukti dan layar HP menampilkan QR Code untuk discan oleh penerima barang. Layar driver secara otomatis mendeteksi konfirmasi (*auto-poll*) dan memperbarui daftar tanpa reload manual.
 
-### 7. 📦 Halaman Konfirmasi Penerima (`/kpm/confirm`)
-- Halaman publik ringan dan responsif tanpa perlu login, dibuka langsung saat penerima men-scan QR Code di HP driver.
+### 7. 🛡️ Halaman Verifikasi Gerbang Checker (`/s/:shortId` & `/kpm/checker`)
+- Halaman khusus petugas pos gerbang (*Gate Out*) tanpa perlu login penuh, dibuka melalui scan **QR 2 (Tengah)** pada dokumen cetak KPM.
+- Mendeteksi pengiriman satuan maupun **muatan batch truk** secara otomatis untuk otorisasi 1-klik (`confirmDepartureSecurity`) atau penolakan disertai alasan (`rejectDepartureSecurity`).
+
+### 8. 📦 Halaman Konfirmasi Penerima (`/kpm/confirm` & `/r/:shortId`)
+- Halaman publik ringan dan responsif tanpa perlu login, dibuka langsung saat penerima men-scan QR Code di HP driver atau **QR 3 (Kanan)** pada lembar cetak KPM.
 - Menampilkan ringkasan nomor KPM yang sedang diserahterimakan.
-- Menyediakan dropdown pemilihan nama penerima yang terhubung langsung ke database sheet `Penerima`.
+- Menyediakan dropdown pemilihan nama penerima yang terhubung langsung ke database sheet `Penerima` (serta unggah foto bukti serah terima ke Kolom AB).
 - Tombol 1-klik *"Konfirmasi Penerimaan Barang ✓"* yang secara instan memutakhirkan status KPM menjadi *Tiba*, mencatat nama di **Kolom AA** (*Penerima*), dan mengarsipkan catatan ke sheet `T.Log`.
 
 ---

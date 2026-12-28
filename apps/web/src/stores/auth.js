@@ -164,7 +164,7 @@ async function verifyMasterHash(secret) {
       canManageUsers: true,
       canSystemDiagnostics: true,
       authMethod: 'secret_link',
-      token: import.meta.env.VITE_ADMIN_TOKEN || 'kpm_master_session',
+      token: 'kpm_master_session',
       _sessionTime: Date.now()
     }
   }

@@ -16,7 +16,6 @@ Situs diturunkan dengan **menghapus deployment saja**, bukan project. Konsekuens
 | Project `linefeeding` | ✅ Utuh | ID `prj_AGyxOpySKKpcdVeZljxQJL83Q3PB` |
 | Env var (`GOOGLE_SCRIPT_URL`, `ADMIN_TOKEN`, `DRIVER_TOKEN`) | ✅ Utuh | Bertipe *Sensitive*, **tidak bisa dibaca ulang** — jangan pernah dihapus |
 | Kode sumber | ✅ Utuh | Branch `beta0`, git |
-| Backup aset situs live | ✅ Ada | `scratch/vercel-backup-2026-12-04/` (14 file, 662 KB, hash terverifikasi) |
 | Backend Google Apps Script | ✅ **Tetap hidup** | Deployment @116, tidak terpengaruh |
 
 ---
@@ -89,7 +88,7 @@ Hasil yang benar untuk perintah kedua:
 > Bila API mengembalikan **HTML** (bukan JSON) atau mengarah ke
 > `accounts.google.com`, itu tanda `appsscript.json` kehilangan
 > `webapp.access: ANYONE_ANONYMOUS`. Periksa
-> [`gas/appsscript.json`](../gas/appsscript.json) dan redeploy GAS.
+> [`apps/gas/appsscript.json`](../apps/gas/appsscript.json) dan redeploy GAS.
 
 ### Langkah 4 — Bila domain berubah
 
@@ -115,14 +114,14 @@ Base URL ini dipakai oleh:
 
 | Modul | Kegunaan |
 | :--- | :--- |
-| [`ShortLink.gs`](../gas/ShortLink.gs) | Short link `/r/…` (serah terima) dan `/s/…` (gerbang) |
-| [`Auth.gs`](../gas/Auth.gs) | QR login pada kartu ID pengguna |
-| [`KPMn.gs`](../gas/KPMn.gs) | QR fallback saat mencetak dokumen KPM |
+| [`ShortLink.gs`](../apps/gas/ShortLink.gs) | Short link `/r/…` (serah terima) dan `/s/…` (gerbang) |
+| [`Auth.gs`](../apps/gas/Auth.gs) | QR login pada kartu ID pengguna |
+| [`KPMn.gs`](../apps/gas/KPMn.gs) | QR fallback saat mencetak dokumen KPM |
 
 Verifikasi cepat bahwa resolver bekerja:
 
 ```powershell
-node scripts/test_web_base_url.mjs
+node scripts/tests/test_web_base_url.mjs
 ```
 
 ---
@@ -154,18 +153,6 @@ Yang **tetap berfungsi**:
 
 ---
 
-## 4. Backup aset (opsional)
+## 4. Build ulang aset produksi
 
-Folder `scratch/vercel-backup-2026-12-04/` menyimpan situs persis seperti saat
-terakhir live:
-
-```text
-index.html
-assets/  (14 file: 11 JS chunk + 2 CSS + 1 lazy CSS)
-```
-
-Seluruh file terverifikasi **identik byte-per-byte** dengan hasil `npm run build`
-dari branch `beta0`. Jadi folder ini hanya arsip — untuk rehost, build ulang dari
-sumber lebih dianjurkan daripada menyajikan file statis lama.
-
-Folder `scratch/` masuk `.gitignore`, jadi backup ini lokal dan tidak ikut ke repo.
+Seluruh aset produksi web portal dibangun langsung dari kode sumber di `apps/web/` menggunakan `npm run build` (atau `node node_modules/vite/bin/vite.js build` di dalam `apps/web/`). Tidak ada salinan statis cadangan yang disimpan di repositori.

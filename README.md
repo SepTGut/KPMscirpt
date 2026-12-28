@@ -61,12 +61,12 @@ flowchart TD
     subgraph Backend["⚙️ Cloud State Machine & API"]
         VercelProxy["▲ Vercel Edge Serverless Proxy<br/>/api"]
         DockerProxy["🐳 Standalone Docker Server<br/>server.mjs (Port 3000)"]
-        GAS["🛡️ Google Apps Script Modular<br/>(gas/*.gs REST Controller)"]
+        GAS["🛡️ Google Apps Script Modular<br/>(apps/gas/*.gs REST Controller)"]
     end
 
     subgraph StorageLayer["💾 Persistence Layer"]
-        Sheets["📊 Google Sheets<br/>- KPM Monitor 2026 (Col A-Z)<br/>- T.Log (Cold Retention Archive)<br/>- Users (RBAC)"]
-        Drive["📁 Google Drive<br/>Folder Foto Bukti Muat & Tiba"]
+        Sheets["📊 Google Sheets<br/>- Lf Monitor / alias KPM Monitor 2026 (Col A-AB)<br/>- T.Log (Cold Retention Archive)<br/>- Users (RBAC) & Recipients (Penerima)"]
+        Drive["📁 Google Drive<br/>Folder Foto Bukti Muat, Tiba & Diterima"]
     end
 
     DriverApp -->|"Streaming GPS (10s)"| Firebase
@@ -91,7 +91,20 @@ KPMscirpt/
 │   ├── workflows/ci.yml     # Build test & cryptographic seal validator
 │   ├── workflows/lint.yml   # Markdown standards validator
 │   └── workflows/release-apk.yml # Automated signed APK publisher
-├── apps/                    # Aplikasi Klien
+├── apps/                    # 3 Komponen Inti Sistem (GAS, Web, Mobile APK)
+│   ├── gas/                 # Backend Google Apps Script & Add-on Sheet (Clasp rootDir: "apps/gas")
+│   │   ├── About.gs         # Proteksi Digital Seal Anti-Tamper Kriptografis
+│   │   ├── Auth.gs          # Autentikasi User, QR Tokens & ST Master Bypass
+│   │   ├── Code.gs          # Custom Menu Spreadsheet & Trigger Lifecycle
+│   │   ├── FixFormat.gs     # Utilitas Normalisasi Nomor 3-Digit & Format Kolom
+│   │   ├── Gps.gs           # Generator Link GPS, Router & Sheet T.Log
+│   │   ├── KpmAction.gs     # Mutasi KPM, Edit Material & State Machine
+│   │   ├── KpmMonitor.gs    # Engine Query Monitoring & In-Memory Caching
+│   │   ├── KPMn.gs          # Konstanta Kolom, Print KPM & Formula Spreadsheet
+│   │   ├── Router.gs        # HTTP Dispatcher (doGet/doPost) & Concurrency Lock
+│   │   ├── Storage.gs       # Manajemen Folder & Upload Foto Google Drive
+│   │   ├── WebConfig.gs     # System Enums, Error Envelope & Formula Injection Sanitizer
+│   │   └── appsscript.json  # Manifest Google Apps Script
 │   ├── web/                 # Unified Vue 3 Web Application (Admin, Radar, Driver)
 │   │   ├── api/             # Vercel Serverless Function Proxy
 │   │   ├── src/             # Vue 3 source (Composables, Components, Services)
@@ -101,30 +114,19 @@ KPMscirpt/
 │       ├── android/         # Android Native project & Gradle Wrapper
 │       ├── releases/        # File APK Release (Signed/Unsigned)
 │       └── build-apk.ps1    # Script kompilasi 1-klik APK
-├── gas/                     # Backend Google Apps Script (Clasp rootDir: "gas")
-│   ├── About.gs             # Proteksi Digital Seal Anti-Tamper Kriptografis
-│   ├── Auth.gs              # Autentikasi User, QR Tokens & ST Master Bypass
-│   ├── Code.gs              # Custom Menu Spreadsheet & Trigger Lifecycle
-│   ├── FixFormat.gs         # Utilitas Normalisasi Nomor 3-Digit & Format Kolom
-│   ├── Gps.gs               # Generator Link GPS, Router & Sheet T.Log
-│   ├── KpmAction.gs         # Mutasi KPM, Edit Material & State Machine
-│   ├── KpmMonitor.gs        # Engine Query Monitoring & In-Memory Caching
-│   ├── KPMn.gs              # Konstanta Kolom, Print KPM & Formula Spreadsheet
-│   ├── Router.gs            # HTTP Dispatcher (doGet/doPost) & Concurrency Lock
-│   ├── Storage.gs           # Manajemen Folder & Upload Foto Google Drive
-│   ├── WebConfig.gs         # System Enums, Error Envelope & Formula Injection Sanitizer
-│   └── appsscript.json      # Manifest Google Apps Script
 ├── assets/                  # Aset Proyek & Dokumen Fisik
 │   └── qr-codes/            # File PNG QR Code & Template Cetak Kartu ID A4
+├── presentation/            # Deck Presentasi HTML & Aset Visual Terpadu
+│   ├── index.html           # Slide deck interaktif
+│   └── assets/              # Diagram & screenshot UI terverifikasi
 ├── docs/                    # Dokumentasi Teknis & Riwayat Proyek
 │   ├── changelog.md         # Catatan pembaruan per rilis
 │   └── archive/             # Arsip historis
-├── scripts/                 # Development & Sync CLI Tools
-│   ├── seal_integrity.mjs  # Generator segel integritas kriptografis
-│   ├── deep_scan.mjs       # Static analysis audit & dependency checker
-│   ├── git-sync.ps1        # Sinkronisasi multi-branch prioritas main
-│   ├── test_gps.mjs        # Simulator armada GPS 26 titik interpolasi
-│   └── sync-gas.ps1        # Tool interaktif Clasp push & watch
+├── scripts/                 # Development, Test, Benchmark & Sync CLI Tools
+│   ├── tests/               # Unit & integration test harnesses
+│   ├── bench/               # Benchmark & profiler SearchBar / GAS hotspots
+│   ├── gas/                 # Sintaks checker, seal integrity & sync-gas.ps1
+│   └── tools/               # Deep scan, QR generator, presentation assets & git-sync
 ├── docker-compose.yml       # Production container orchestration
 ├── database.rules.json      # Firebase RTDB Security Rules
 ├── package.json             # Root monorepo automation scripts
@@ -149,7 +151,7 @@ KPMscirpt/
 - 📲 **Konfirmasi Kedatangan Penerima via Scan QR Code & Kolom AA (`Penerima`)**:
   - Alur serah terima tervalidasi dua arah: Driver mengambil foto bukti tiba -> sistem menyimpan foto dan menampilkan QR Code di layar HP Driver.
   - Penerima men-scan QR Code dengan kamera ponselnya -> membuka halaman web konfirmasi (`/kpm/confirm?kpm=...`) -> memilih nama penerima dari database sheet `Penerima` -> klik "Konfirmasi Penerimaan Barang ✓".
-  - Status resmi beralih ke *Tiba*, nama penerima dicatat otomatis di **Kolom AA** (*Penerima*) sheet `KPM Monitor 2026` dan arsip `T.Log`.
+  - Status resmi beralih ke *Tiba*, nama penerima dicatat otomatis di **Kolom AA** (*Penerima*) sheet `Lf Monitor` (alias `KPM Monitor 2026`) dan arsip `T.Log`.
   - Layar HP Driver otomatis mendeteksi konfirmasi penerima (*auto-poll*) dan menampilkan pesan sukses tanpa perlu refresh manual.
 - 🗺️ **Live Fleet GPS Radar (Leaflet.js & Firebase Realtime Database)**:
   - Pelacakan posisi armada truk bergerak secara visual di atas peta interaktif.
@@ -163,13 +165,13 @@ KPMscirpt/
   - Kompresi instan kamera (<150KB) untuk penghematan bandwidth operator lapangan.
 - 📋 **Penomoran KPM Cerdas & Terstandarisasi 3-Digit**:
   - Penomoran otomatis terkunci pada format 3-digit: `001/PPO/LF/IX/2026` ➔ `010` ➔ `011` ➔ `100`.
-  - Dilengkapi modul [FixFormat.gs](file:///d:/MyCode/KPMscirpt/gas/FixFormat.gs) untuk merapikan data lama yang kelebihan digit secara massal dalam 1-klik.
+  - Dilengkapi modul [FixFormat.gs](apps/gas/FixFormat.gs) untuk merapikan data lama yang kelebihan digit secara massal dalam 1-klik.
 - ⚡ **Zero Single-Cell Loop Writes Performance**:
   - Seluruh manipulasi spreadsheet dilakukan in-memory RAM menggunakan 2D array dan ditulis serentak dalam 1 panggilan `setValues()` batch.
 - 🔒 **Spreadsheet Formula Injection Defense**:
   - Sanitasi otomatis karakter berbahaya (`=`, `+`, `-`, `@`) untuk mencegah eksekusi formula liar dari input pengguna eksternal.
 - 👑 **Super Admin "ST" Secret Recovery Door**:
-  - Akun master kebal penghapusan (*invisible from spreadsheet*), tidak dapat di-brute force, dan diakses eksklusif melalui token rahasia `st_master_access_99x`.
+  - Akun master kebal penghapusan (*invisible from spreadsheet*), tidak dapat di-brute force, dan diakses eksklusif melalui token master rahasia yang dikonfigurasi pada Script Property `ST_SECRET_TOKEN` (dengan fallback `ST_SECRET_MASTER_TOKEN` di `apps/gas/Auth.gs`).
 
 ---
 
@@ -204,22 +206,27 @@ stateDiagram-v2
 
 | File Modul | Peran & Tanggung Jawab |
 | :--- | :--- |
-| [`WebConfig.gs`](gas/WebConfig.gs) | Konfigurasi sistem, konstanta status, enum role, format response envelope, sanitasi injeksi formula. |
-| [`Auth.gs`](gas/Auth.gs) | Autentikasi pengguna, manajemen sheet `Users`, verifikasi QR Token, dan Super Admin "ST" Bypass. |
-| [`Storage.gs`](gas/Storage.gs) | Pengelolaan folder Google Drive, streaming upload foto bukti, dan deduplikasi berkas. |
-| [`KpmMonitor.gs`](gas/KpmMonitor.gs) | Query agregasi data monitoring KPM, Master Data workshop/PIC/UOM, dan in-memory cache engine. |
-| [`KpmAction.gs`](gas/KpmAction.gs) | Mesin mutasi pembuatan KPM multi-item, state machine transisi status, dan pengarsipan data. |
-| [`Router.gs`](gas/Router.gs) | Dispatcher HTTP `doGet` & `doPost`, penanganan concurrency via `LockService`, dan verifikasi integritas. |
-| [`FixFormat.gs`](gas/FixFormat.gs) | Normalisasi nomor KPM ke format 3-digit, perataan teks (Center/Left/Middle), dan standardisasi grid border. |
-| [`Gps.gs`](gas/Gps.gs) | Pemrosesan URL Google Maps Live/Directions, konfigurasi Firebase, dan arsip data dingin ke sheet `T.Log`. |
-| [`KPMn.gs`](gas/KPMn.gs) | Engine spreadsheet, konstanta kolom A-Z, generator formula, dan modul cetak fisik KPM. |
-| [`About.gs`](gas/About.gs) | Segel tanda tangan digital kriptografis SHA-256 untuk perlindungan anti-tamper. |
+| [`WebConfig.gs`](apps/gas/WebConfig.gs) | Konfigurasi sistem, konstanta status, enum role, resolver `WEB_APP_BASE_URL`, format response envelope, sanitasi injeksi formula. |
+| [`Auth.gs`](apps/gas/Auth.gs) | Autentikasi pengguna, manajemen sheet `Users`, verifikasi QR Token, rate limit via `CacheService` (15 menit), log audit ke `Logger.log`, pembersih `cleanupUnusedScriptProperties()`, & Super Admin "ST" Bypass. |
+| [`Storage.gs`](apps/gas/Storage.gs) | Pengelolaan folder Google Drive, streaming upload foto bukti, dan deduplikasi berkas. |
+| [`KpmMonitor.gs`](apps/gas/KpmMonitor.gs) | Query agregasi data monitoring KPM, Master Data workshop/PIC/UOM, dan in-memory/chunked cache engine. |
+| [`KpmAction.gs`](apps/gas/KpmAction.gs) | Mesin mutasi pembuatan KPM multi-item, gate staging/batch departure, state machine transisi status, dan pengarsipan data. |
+| [`Router.gs`](apps/gas/Router.gs) | Dispatcher HTTP `doGet` & `doPost`, registry aksi `API_ACTIONS`, penanganan concurrency via `LockService`, dan verifikasi integritas. |
+| [`ShortLink.gs`](apps/gas/ShortLink.gs) | Generator dan resolver tautan ringkas 3-tier (`/r/...` serah terima & `/s/...` checker gerbang) via Firebase RTDB + sheet `ShortLinks`. |
+| [`FixFormat.gs`](apps/gas/FixFormat.gs) | Normalisasi nomor KPM ke format 3-digit, resolusi tahun dinamis (`resolveExpectedYearForRow_`), perataan teks, dan standardisasi grid border. |
+| [`Gps.gs`](apps/gas/Gps.gs) | Pemrosesan URL Google Maps Live/Directions, konfigurasi Firebase, dan arsip data dingin ke sheet `T.Log`. |
+| [`KPMn.gs`](apps/gas/KPMn.gs) | Engine spreadsheet sheet `Lf Monitor` (alias `KPM Monitor 2026`), konstanta kolom A–AB, generator formula, dan modul cetak fisik Triple-QR KPM. |
+| [`SearchBar.gs`](apps/gas/SearchBar.gs) | Pencarian fuzzy multi-kolom berindeks terkompresi (v4 bitmask, generasi cache `SB_GEN_*`, cakupan 3 bulan + mode arsip penuh). |
+| [`RowFilter.gs`](apps/gas/RowFilter.gs) | Pelipatan & pembukaan bertumpuk (LIFO) baris bulan tertua (`collapseOldestMonth` / `expandCollapsedMonth`). |
+| [`Code.gs`](apps/gas/Code.gs) | Custom menu `⚡ Menu KPM`, sinkronisasi katalog material & kedatangan, serta pemuat logo cetak CDN + magic-byte validation (`getLogoSafe()`). |
+| [`DummyData.gs`](apps/gas/DummyData.gs) & [`macros.gs`](apps/gas/macros.gs) | Generator data uji terisolasi (*test cloaking*) dan binding shortcut makro spreadsheet (`Ctrl+Alt+Shift+5`). |
+| [`About.gs`](apps/gas/About.gs) | Segel tanda tangan digital kriptografis SHA-256 (`Sistem Otomasi KPM`), tahun dinamis, dan loader logo sekolah (`getAboutLogoSafe()`). |
 
 ---
 
 ## Struktur Database Spreadsheet (Kolom A-AB)
 
-Setiap pengiriman dicatat pada sheet **`KPM Monitor 2026`** dengan format kolom terstandarisasi:
+Setiap pengiriman dicatat pada sheet **`Lf Monitor`** *(mendukung alias legacy `KPM Monitor 2026`, `KPM Monitor`, `Monitor`)* dengan format kolom terstandarisasi:
 
 | Kolom | Nama Header | Tipe Data | Alignment | Keterangan |
 | :---: | :--- | :--- | :---: | :--- |
@@ -311,7 +318,7 @@ Production URL: 👉 **[https://lnfd.vercel.app](https://lnfd.vercel.app)**
 
 ### 3. Deploy Backend Google Apps Script
 
-Push seluruh modul backend dari folder `gas/` dan validasi segel integritas kriptografis:
+Push seluruh modul backend dari folder `apps/gas/` dan validasi segel integritas kriptografis:
 
 ```bash
 # Update segel integritas dan push ke Apps Script
@@ -375,7 +382,7 @@ npm run git:sync
 1. **Audit Statis & Pemeriksaan Integritas Monorepo**:
 
    ```bash
-   node scripts/deep_scan.mjs
+   node scripts/tools/deep_scan.mjs
    ```
 
 2. **Uji Simulasi Live GPS Armada (26 Titik Gerak Halus)**:
@@ -398,10 +405,21 @@ npm run git:sync
 
 ---
 
+## Dokumentasi Terkait
+
+- [Diagram Alur Sistem Lengkap (Mermaid)](docs/SYSTEM_FLOW_DIAGRAMS.md)
+- [Panduan Penggunaan Spreadsheet](docs/PANDUAN_SPREADSHEET.md)
+- [Alur Proses End-to-End (Admin, Driver, Checker, Penerima)](docs/PROCESS_FLOW.md)
+- [Panduan Rehost Web Portal](docs/REHOST_WEB.md)
+- [Riwayat Perubahan & Optimasi](docs/changelog.md)
+- [Laporan Kesiapan Produksi & Kendala (`problem.md`)](problem.md)
+
+---
+
 ## Tentang Pembuat & Lisensi
 
 - **Pengembang:** Setyo Guntur Samudro
 - **Instansi:** SMK Negeri 1 Madiun
 - **Jurusan / Kompetensi:** T.I.T.L (Teknik Instalasi Tenaga Listrik)
 - **Sistem:** KPM Line Feeding Tracking System (v8.0.0, 2026)
-- **Keamanan & Lisensi:** Hak cipta dan logika bisnis dilindungi modul integritas digital [`About.gs`](gas/About.gs).
+- **Keamanan & Lisensi:** Hak cipta dan logika bisnis dilindungi modul integritas digital [`About.gs`](apps/gas/About.gs).

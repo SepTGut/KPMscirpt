@@ -24,6 +24,30 @@ Dokumentasi historis lengkap mengenai evolusi arsitektur, refaktorisasi kode, pe
 
 ---
 
+### [Unreleased] - 2026-12-22
+
+#### 🧹 Refactor Struktur Monorepo, Tahun Dinamis & Kebersihan `ScriptProperties`
+
+- **Reorganisasi Monorepo**:
+  - Backend Google Apps Script dipindah ke `apps/gas/` (`.clasp.json` diperbarui ke `rootDir: "apps/gas"`).
+  - Skrip pengujian, benchmark, utilitas GAS, dan perkakas CLI dipisah rapi ke `scripts/tests/`, `scripts/bench/`, `scripts/gas/`, dan `scripts/tools/`.
+  - Aset presentasi dipusatkan ke `presentation/assets/` (menghapus duplikasi di root dan `apps/web/public/`).
+- **Kebersihan `ScriptProperties` & Migrasi Rate-Limit (`apps/gas/Auth.gs`)**:
+  - Rate limiting login (`LOGIN_RATE_LIMIT_*`, maksimal 5 percobaan per 15 menit) dipindahkan dari `PropertiesService.getScriptProperties()` ke `CacheService.getScriptCache()` (TTL 900 detik), dan pengecekan *master bypass* dievaluasi sebelum rate limit agar token master tidak pernah memicu kunci rate limit.
+  - `loginAuditLog_()` kini menulis `[LOGIN_AUDIT] ...` ke log eksekusi Apps Script (`Logger.log`) sehingga kuota 9 KB `ScriptProperties` tetap bersih.
+  - Menambahkan helper `cleanupUnusedScriptProperties()` untuk membersihkan entri usang `LOGIN_AUDIT_*` / `LOGIN_RATE_LIMIT_*` terhadap daftar properti resmi (`ABOUT_LOGO_ID`, `KPM_ABOUT_LOGO_ID`, `ADMIN_TOKEN`, `DRIVER_TOKEN`, `FIREBASE_DB_URL`, `KPM_LOGO_ID`, `WEB_APP_BASE_URL`, `ST_SECRET_TOKEN`, `APP_VERSION`).
+- **Penamaan Sheet & Tahun Dinamis (Year-Agnostic)**:
+  - `apps/gas/KPMn.gs` menggunakan `MONITOR_SHEET_NAME = "Lf Monitor"` (dengan alias mundur `kpm monitor 2026`, `kpm monitor`, `monitor`). `TutorialDialog.html` juga diperbarui agar bebas tahun statis `2026` dan merujuk ke `Lf Monitor`.
+  - `apps/gas/FixFormat.gs` menambahkan `resolveExpectedYearForRow_()` agar tahun target `NO LF` diturunkan dinamis dari `POST DATE`, anchor grup aktif, atau tahun berjalan (menggantikan hardcode `"2026"`), serta diverifikasi oleh `scripts/tests/test_fix_format.mjs` (**4 test** dalam `npm test`).
+  - `apps/gas/About.gs` memperbarui `APP_NAME` menjadi `"Sistem Otomasi KPM"`, menghitung rentang tahun dinamis (`2026–<currentYear>`), dan memperbarui `EXPECTED_META_SEAL`.
+  - `apps/web/src/components/LoginScreen.vue` kini menampilkan tahun copyright dinamis (`new Date().getFullYear()`).
+- **Pemuatan Logo Tahan Gagal & Token Client Cleanup**:
+  - `About.gs` (`getAboutLogoSafe()`) dan `Code.gs` (`getLogoSafe()`) kini memprioritaskan gambar Google CDN terkompresi (`=h180`) + validasi magic-byte binary `_detectImageMime_()` untuk menolak respons HTML error/login, dengan fallback ke `DriveApp` dan badge SVG Base64.
+  - `AboutDialog.html` menambahkan rantai fallback `<img>` (`data-fallback-url`, `data-default-logo`) dan `referrerpolicy="no-referrer"` (juga diterapkan di `PrintKPM.html`).
+  - `apps/web/src/stores/auth.js` menghapus fallback `import.meta.env.VITE_ADMIN_TOKEN` di `verifyMasterHash` sehingga sesi master memakai `'kpm_master_session'`.
+
+---
+
 ### [Unreleased] - 2026-12-04
 
 #### 🔌 Web Portal Dinonaktifkan & URL Bisa Dikonfigurasi
@@ -37,20 +61,20 @@ Dokumentasi historis lengkap mengenai evolusi arsitektur, refaktorisasi kode, pe
   dicetak fisik**. Tanpa perbaikan ini, setiap KPM yang dicetak selama situs
   mati akan menghasilkan QR yang tidak bisa dipindai.
 - **URL web kini bisa dikonfigurasi tanpa mengubah kode**:
-  - `getWebAppBaseUrl()` di [`WebConfig.gs`](../gas/WebConfig.gs) membaca
+  - `getWebAppBaseUrl()` di [`WebConfig.gs`](../apps/gas/WebConfig.gs) membaca
     Script Property `WEB_APP_BASE_URL`, dengan fallback ke
     `WEB_CONFIG.DEFAULT_WEB_APP_BASE_URL`.
   - `setWebAppBaseUrl(url)` untuk mengubahnya dari editor, lengkap dengan
     validasi skema `http(s)` dan normalisasi trailing slash.
-  - Dipakai oleh [`ShortLink.gs`](../gas/ShortLink.gs) (short link `/r/…` dan
-    `/s/…`), [`Auth.gs`](../gas/Auth.gs) (QR login kartu ID), dan
-    [`KPMn.gs`](../gas/KPMn.gs) (QR fallback saat cetak KPM).
+  - Dipakai oleh [`ShortLink.gs`](../apps/gas/ShortLink.gs) (short link `/r/…` dan
+    `/s/…`), [`Auth.gs`](../apps/gas/Auth.gs) (QR login kartu ID), dan
+    [`KPMn.gs`](../apps/gas/KPMn.gs) (QR fallback saat cetak KPM).
   - Variabel lama `WEB_APP_BASE_URL` (ShortLink.gs) dan `KPM_WEB_BASE_URL`
     (Auth.gs) dihapus; diganti resolver, menyisakan konstanta fallback saja.
 - **Backup terverifikasi:** 14 aset situs live (HTML + 11 JS chunk + 3 CSS,
   662 KB) diunduh ke `scratch/vercel-backup-2026-12-04/` dan diverifikasi
   **identik byte-per-byte** (SHA-256) dengan hasil `npm run build` lokal.
-- **Pengujian:** `scripts/test_web_base_url.mjs` (7 test) — default, override
+- **Pengujian:** `scripts/tests/test_web_base_url.mjs` (7 test) — default, override
   via property, normalisasi trailing slash, property kosong, pemakaian di
   ShortLink & Auth, serta validasi `setWebAppBaseUrl()`.
 
@@ -66,7 +90,7 @@ optimasi algoritma skoring tidak akan berarti — yang menentukan adalah
 
 - **1. Perbaikan Cache Invalidation (bug korektnes)**:
   - *Masalah:* versi index dihitung dari `lastRow + lastColumn`
-    ([`getSearchIndexVersion_`](../gas/SearchBar.gs)). Mengedit ISI sel (ubah
+    ([`getSearchIndexVersion_`](../apps/gas/SearchBar.gs)). Mengedit ISI sel (ubah
     driver, status, PIC, spesifikasi) tidak mengubah jumlah baris, sehingga
     index cache tetap dianggap valid dan pencarian menyajikan **data basi
     hingga TTL 300 detik habis**.
@@ -115,13 +139,13 @@ optimasi algoritma skoring tidak akan berarti — yang menentukan adalah
   - UI wajib memberi tahu cakupan ("· Jan 2026 – Mar 2026") dan menyediakan
     jalan keluar lewat tombol "Cari semua arsip".
 - **Pengujian**:
-  - `scripts/test_search_scope.mjs` (7 test) — partisi, integrasi collapse,
+  - `scripts/tests/test_search_scope.mjs` (7 test) — partisi, integrasi collapse,
     baris tanpa tanggal, kondisi semua-bulan-dilipat, dan konsistensi parser.
   - `test_search_bar.mjs` naik ke 22 test, termasuk regresi bugfix
     **"edit sel tanpa ubah jumlah baris harus menggugurkan cache"** (Test 21)
     dan "pencarian tidak boleh menaikkan generasi" (Test 22).
-  - Benchmark baru: `bench_index_payload.mjs` (ukuran payload),
-    `bench_index_optimize.mjs` (dampak kandidat), `bench_search_e2e.mjs`
+  - Benchmark baru: `scripts/bench/bench_index_payload.mjs` (ukuran payload),
+    `scripts/bench/bench_index_optimize.mjs` (dampak kandidat), `scripts/bench/bench_search_e2e.mjs`
     (waktu ketik end-to-end).
 
 ---
@@ -151,13 +175,13 @@ optimasi algoritma skoring tidak akan berarti — yang menentukan adalah
   - Saat undo, rentang di-*clamp* ke `getMaxRows()`, sehingga tidak error bila user sempat menghapus/menyisipkan baris setelah collapse.
   - Hanya membuka baris yang dicatat tool; baris yang user sembunyikan manual tidak tersentuh.
 - **Integrasi Search Bar**:
-  - `goToSearchRow()` ([`SearchBar.gs`](../gas/SearchBar.gs)) membuka satu baris lebih dulu bila baris target sedang terlipat. Tanpa ini, memilih hasil pencarian akan mendarat di baris tak terlihat dan layar seolah tidak bergerak.
+  - `goToSearchRow()` ([`SearchBar.gs`](../apps/gas/SearchBar.gs)) membuka satu baris lebih dulu bila baris target sedang terlipat. Tanpa ini, memilih hasil pencarian akan mendarat di baris tak terlihat dan layar seolah tidak bergerak.
   - Kegagalan fitur lipatan sengaja tidak memblokir navigasi (dibungkus `try/catch`).
 - **Catatan Penting Soal Performa**:
   - Fitur ini **bukan** optimasi kecepatan pencarian. `buildSearchIndex_()` membaca rentang kontigu via `getDisplayValues()`, dan fungsi tersebut tetap mengembalikan baris tersembunyi — sehingga waktu pencarian tidak berubah.
   - Manfaatnya murni **UX**: pandangan user tidak dibanjiri ribuan baris bulan lama.
 - **Pengujian**:
-  - `scripts/test_row_filter.mjs` (**18 test**) mencakup: deteksi campuran tipe sel, pemilihan berdasarkan nilai, pengabaian Post Date kosong, jaminan satu panggilan `hideRows` per rentang, bulan terpecah dua blok, undo dengan rentang identik, undo tanpa state, **collapse berulang yang menumpuk**, **semua bulan dilipat**, **undo berlapis LIFO**, siklus collapse→expand→collapse, sheet monitor tidak ditemukan, akurasi `isRowInCollapsedMonth()`, perbandingan lintas tahun, unit test `_toContiguousRanges_`, **migrasi state v1→v2**, `getCollapsedMonths()`, dan pemeriksaan semua lapisan.
+  - `scripts/tests/test_row_filter.mjs` (**18 test**) mencakup: deteksi campuran tipe sel, pemilihan berdasarkan nilai, pengabaian Post Date kosong, jaminan satu panggilan `hideRows` per rentang, bulan terpecah dua blok, undo dengan rentang identik, undo tanpa state, **collapse berulang yang menumpuk**, **semua bulan dilipat**, **undo berlapis LIFO**, siklus collapse→expand→collapse, sheet monitor tidak ditemukan, akurasi `isRowInCollapsedMonth()`, perbandingan lintas tahun, unit test `_toContiguousRanges_`, **migrasi state v1→v2**, `getCollapsedMonths()`, dan pemeriksaan semua lapisan.
   - Didaftarkan sebagai `npm run test:rowfilter` dan disertakan dalam rantai `npm test` (CI otomatis mencakup).
 
 ---

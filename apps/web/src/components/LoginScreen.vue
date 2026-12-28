@@ -17,6 +17,7 @@ const password = ref('')
 const showPassword = ref(false)
 const rememberMe = ref(true)
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || ''
+const currentYear = new Date().getFullYear()
 
 const quickAccounts = [
   { label: 'Super Admin (Aang)', u: 'admin', role: 'Super Admin' },
@@ -251,7 +252,7 @@ function initGis() {
     </div>
 
     <footer class="mt-6 text-center text-xs text-slate-500 dark:text-slate-400 font-medium space-y-1">
-      <div>&copy; 2026 KPM Line Feeding &bull; Unified Operations Platform &bull; <span class="font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800 shadow-sm">v1P (Production Ready)</span></div>
+      <div>&copy; {{ currentYear }} KPM Line Feeding &bull; Unified Operations Platform &bull; <span class="font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800 shadow-sm">v1P (Production Ready)</span></div>
       <div class="text-[11px] text-slate-400 dark:text-slate-500">SMK Negeri 1 Madiun &bull; Setyo Guntur Samudro</div>
     </footer>
   </div>

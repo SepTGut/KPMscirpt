@@ -48,13 +48,13 @@ flowchart TD
     S5 -->|✅ Sesuai / Lolos| APP
 
     %% 4. Perjalanan & GPS
-    S6["🛣️ <b>4. Armada Berangkat & Perjalanan (Driver)</b><br/>1-Klik Navigasi Google Maps langsung ke workshop tujuan<br/>Live GPS otomatis kirim koordinat posisi ke Spreadsheet (Kolom V)"]:::driver
+    S6["🛣️ <b>4. Armada Berangkat & Perjalanan (Driver)</b><br/>1-Klik Navigasi Google Maps langsung ke workshop tujuan<br/>Live GPS otomatis kirim koordinat posisi & link rute ke Spreadsheet (Kolom Z)"]:::driver
     APP --> S6
 
     %% 5. Serah Terima Penerima
     S7["📍 <b>5. Kedatangan di Workshop Tujuan (Penerima)</b><br/>Driver buka KPM & klik 'Tampilkan QR' ➔ Penerima scan QR 3 (Kanan)"]:::recipient
-    S8["✍️ <b>Konfirmasi Serah Terima Material</b><br/>Penerima pilih nama, foto barang di bengkel & tanda tangan digital"]:::recipient
-    S9["🎉 <b>KPM Resmi Selesai ('Tiba')</b><br/>Status terupdate 'Tiba' di Spreadsheet • Log Waktu & Durasi (Kolom AA-AB)"]:::success
+    S8["✍️ <b>Konfirmasi Serah Terima Material</b><br/>Penerima pilih nama & foto barang di bengkel tujuan"]:::recipient
+    S9["🎉 <b>KPM Resmi Selesai ('Tiba')</b><br/>Status terupdate 'Tiba' di Spreadsheet • Log Waktu & Durasi (Kolom T-V, AA-AB)"]:::success
 
     S6 --> S7 --> S8 --> S9
 ```
@@ -70,7 +70,7 @@ flowchart TD
    - Mengisi rute asal (Workshop Asal) dan rute tujuan (Workshop Tujuan), PIC, nomor proyek, tanggal kebutuhan, dan daftar material (kode barang, nama/spesifikasi, kuantitas, UOM).
    - Klik **"Simpan & Terbitkan KPM"**.
 2. **Penyimpanan di Spreadsheet**:
-   - Baris KPM otomatis tercatat pada sheet `MONITOR KPM` dengan status awal: `Baru Dibuat` / `Belum Berangkat`.
+   - Baris KPM otomatis tercatat pada sheet `Lf Monitor` (mendukung alias `KPM Monitor 2026`) dengan status awal: `Baru Dibuat` / `Belum Berangkat`.
 3. **Format Triple QR Code pada Lembar Fisik**:
    Saat dicetak melalui menu cetak, lembar KPM memuat **3 QR Code** dengan fungsi spesifik:
    - **QR 1 (Kiri - Tracking Publik)**: Mengarah ke portal pelacakan umum untuk memantau progres KPM.
@@ -124,8 +124,8 @@ flowchart TD
 2. **Navigasi Rute 1-Klik**:
    - Driver dapat menekan tombol **"Buka Navigasi Rute di Google Maps"** untuk langsung membuka rute tercepat ke workshop tujuan.
 3. **Live GPS Tracking**:
-   - Ponsel driver memperbarui koordinat posisi (*latitude, longitude, akurasi, dan kecepatan*) ke Google Spreadsheet.
-   - Tautan `🔴 Live Track` otomatis aktif di spreadsheet pada kolom V.
+   - Ponsel driver memperbarui koordinat posisi (*latitude, longitude, akurasi, dan kecepatan*) ke Firebase RTDB secara periodik (`active_tracking`).
+   - Tautan rute / `Live Track` otomatis aktif di spreadsheet pada Kolom Z (`GPS TRACK`).
 
 ---
 
@@ -149,13 +149,15 @@ flowchart TD
 
 ### Fase 6: Penyelesaian, Audit, & Arsip Otomatis (Sistem & Admin)
 
-1. **Pencatatan Lengkap di Spreadsheet**:
-   - Kolom R: Waktu Berangkat (Format: `DD/MM/YYYY HH:mm:ss`)
+1. **Pencatatan Lengkap di Spreadsheet (`Lf Monitor`, Kolom A–AB)**:
    - Kolom S: Nama Driver
-   - Kolom T: Waktu Tiba
-   - Kolom U: Durasi Perjalanan Otomatis (dihitung selisih waktu)
-   - Kolom W: Tautan Foto Berangkat
-   - Kolom X: Tautan Foto Tiba
+   - Kolom T: Waktu Berangkat (Format: `dd/MM/yyyy HH:mm:ss`)
+   - Kolom U: Waktu Tiba
+   - Kolom V: Durasi Perjalanan Otomatis (dihitung selisih waktu `hh:mm:ss`)
+   - Kolom W: Status Tracking (`Tiba` / `Selesai`)
+   - Kolom X: Tautan Foto Berangkat
+   - Kolom Y: Tautan Foto Tiba
+   - Kolom Z: Tautan GPS Track / Rute Google Maps Selesai
    - Kolom AA: **Nama Penerima Barang**
    - Kolom AB: **Tautan Foto Bukti Diterima**
 2. **Cold Archive di Sheet `T.Log`**:
@@ -189,33 +191,38 @@ flowchart TD
 
 ---
 
-## 5. Pemetaan Kolom Google Spreadsheet (Monitoring Sheet)
+## 5. Pemetaan Kolom Google Spreadsheet (`Lf Monitor`, Kolom A–AB)
 
 | Kolom | Kode Huruf | Nama Kolom | Sumber Pengisian |
 | :---: | :---: | :--- | :--- |
-| **1** | A | No Urut | Sistem (Auto Sequence) |
-| **2** | B | No KPM / LF | Admin Form Buat KPM |
-| **3** | C | Tanggal Posting | Admin Form Buat KPM |
-| **8** | H | Status KPM | Mesin Status GAS (`Baru Dibuat` ➔ `Jalan` ➔ `Tiba`) |
-| **10** | J | Workshop Asal | Admin Form Buat KPM |
-| **11** | K | Workshop Tujuan | Admin Form Buat KPM |
-| **12** | L | PIC Pengirim | Admin Form Buat KPM |
-| **13** | M | Kode Barang | Admin Form Buat KPM |
-| **14** | N | Spesifikasi / Nama Barang | Admin Form Buat KPM |
-| **15** | O | Qty Material | Admin Form Buat KPM |
-| **16** | P | Satuan / UOM | Admin Form Buat KPM |
-| **17** | Q | Nama Proyek | Admin Form Buat KPM |
-| **18** | R | Waktu Berangkat | Checker Pos Gerbang (Saat Izin Keluar Diberikan) |
-| **19** | S | Nama Driver | Portal Driver (Saat Inisialisasi Keberangkatan) |
-| **20** | T | Waktu Tiba | Penerima (Saat Konfirmasi Penerimaan) |
-| **21** | U | Durasi Pengiriman | Rumus Otomatis GAS (`Waktu Tiba - Waktu Berangkat`) |
-| **22** | V | GPS Track URL | GPS Composable Ponsel Driver |
-| **23** | W | Foto Bukti Berangkat | Foto Muatan Truk Driver (Google Drive Link) |
-| **24** | X | Foto Bukti Tiba | Foto Truk Tiba Driver (Google Drive Link) |
-| **25** | Y | Catatan / Keterangan | Checker / Admin |
-| **26** | Z | Status Arsip | Tombol Arsip Admin (`ARCHIVED`) |
-| **27** | AA | **Nama Penerima** | Form Konfirmasi Penerima (Penerima Workshop) |
-| **28** | AB | **Foto Bukti Diterima** | Foto Barang Diterima (Google Drive Link) |
+| **1** | A | `NO` | Sistem (Auto Sequence) |
+| **2** | B | `POST DATE` | Admin Form Buat KPM / `onEdit` |
+| **3** | C | `NO LF` | Admin Form Buat KPM / Auto-Increment 3-digit |
+| **4** | D | `ITEM` | Urutan Item dalam KPM (`1, 2, 3...`) |
+| **5** | E | `KODE MATERIAL` | Admin Form Buat KPM |
+| **6** | F | `SPESIFIKASI` | Auto-lookup `DataBase` / Manual |
+| **7** | G | `WBS` | Admin Form Buat KPM |
+| **8** | H | `PROYEK` | Admin Form Buat KPM |
+| **9** | I | `TYPE CAR` | Admin Form Buat KPM |
+| **10** | J | `TS / BATCH` | Admin Form Buat KPM |
+| **11** | K | `QTY DIMINTA` | Admin Form Buat KPM |
+| **12** | L | `QTY DISERAHKAN` | Admin / Lapangan |
+| **13** | M | `UOM` | Auto-lookup `DataBase` / Manual |
+| **14** | N | `S/N` | Admin Form Buat KPM |
+| **15** | O | `PIC KPM` | Admin Form Buat KPM |
+| **16** | P | `KETERANGAN` | Catatan Tambahan / Arsip |
+| **17** | Q | `WS AWAL` | Admin Form Buat KPM |
+| **18** | R | `WS TUJUAN` | Admin Form Buat KPM |
+| **19** | S | `DRIVER` | Portal Driver (Saat Inisialisasi Keberangkatan) |
+| **20** | T | `WAKTU BERANGKAT` | Checker Pos Gerbang (Saat Izin Keluar Diberikan) |
+| **21** | U | `WAKTU TIBA` | Penerima (Saat Konfirmasi Penerimaan) |
+| **22** | V | `DURASI` | Rumus/Kalkulasi Otomatis GAS (`Waktu Tiba - Waktu Berangkat`) |
+| **23** | W | `STATUS TRACKING` | Mesin Status GAS (`Baru Dibuat` ➔ `Jalan` ➔ `Tiba` ➔ `Selesai`) |
+| **24** | X | `FOTO BERANGKAT` | Foto Muatan Truk Driver (Google Drive Link) |
+| **25** | Y | `FOTO TIBA` | Foto Truk Tiba Driver (Google Drive Link) |
+| **26** | Z | `GPS TRACK` | Google Maps Live / Rute Selesai (Formula Hyperlink) |
+| **27** | AA | **`PENERIMA`** | Form Konfirmasi Penerima (Penerima Workshop) |
+| **28** | AB | **`FOTO DITERIMA`** | Foto Barang Diterima (Google Drive Link) |
 
 ---
 

@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: #1a73e8;
+      --surface: #ffffff;
+      --background: #ffffff;
+      --divider: #e5e7eb;
+      --text-main: #202124;
+      --text-muted: #5f6368;
+      --text-faint: #9aa0a6;
+      --row-hover: #f5f7fa;
+      --row-active: #e8f0fe;
+      --mark-bg: #fff0b3;
+      --font-mono: 'IBM Plex Mono', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body { height: 100%; }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--background);
+      color: var(--text-main);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ---- Search input ---- */
+    .search-area {
+      flex-shrink: 0;
+      padding: 18px 22px 14px;
+      border-bottom: 1px solid var(--divider);
+    }
+
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      border: 1.5px solid var(--divider);
+      border-radius: 10px;
+      background: var(--background);
+      transition: border-color .15s;
+    }
+
+    .search-box.focused {
+      border-color: var(--primary);
+    }
+
+    .search-box svg {
+      width: 20px;
+      height: 20px;
+      color: var(--text-faint);
+      flex-shrink: 0;
+    }
+
+    #searchInput {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 17px;
+      font-weight: 500;
+      color: var(--text-main);
+    }
+
+    #searchInput::placeholder {
+      color: var(--text-faint);
+      font-weight: 400;
+    }
+
+    .clear-btn {
+      display: none;
+      flex-shrink: 0;
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 50%;
+      background: #eef0f2;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .clear-btn:hover { background: #e2e5e9; }
+
+    /* ---- Result list ---- */
+    .list-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+    }
+
+    .list-wrap::-webkit-scrollbar { width: 10px; }
+    .list-wrap::-webkit-scrollbar-thumb {
+      background: #dadce0;
+      border-radius: 10px;
+      border: 3px solid var(--background);
+    }
+
+    .item {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      padding: 12px 22px;
+      border-left: 3px solid transparent;
+      border-bottom: 1px solid #f1f3f4;
+      cursor: pointer;
+    }
+
+    .item:hover { background: var(--row-hover); }
+
+    .item.active {
+      background: var(--row-active);
+      border-left-color: var(--primary);
+    }
+
+    .row-body { flex: 1; min-width: 0; }
+
+    .row-title {
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--text-main);
+      word-break: break-word;
+    }
+
+    .row-detail {
+      font-size: 12.5px;
+      font-weight: 400;
+      line-height: 1.45;
+      color: var(--text-muted);
+      margin-top: 3px;
+      word-break: break-word;
+    }
+
+    .row-num {
+      flex-shrink: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-faint);
+    }
+
+    .item.active .row-num { color: var(--primary); }
+
+    mark {
+      background: var(--mark-bg);
+      color: inherit;
+      border-radius: 2px;
+      padding: 0 1px;
+      font-weight: 700;
+    }
+
+    /* ---- States ---- */
+    .state {
+      padding: 64px 24px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .state .title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-main);
+      margin-bottom: 6px;
+    }
+
+    .state code {
+      font-family: var(--font-mono);
+      background: #f1f3f4;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+
+    /* ---- Footer ---- */
+    .footer {
+      flex-shrink: 0;
+      padding: 10px 22px;
+      border-top: 1px solid var(--divider);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 12px;
+      color: var(--text-faint);
+    }
+
+    #sourceTag { font-family: var(--font-mono); }
+
+    #statusText.err { color: #c5221f; }
+    #statusText.ok { color: #137333; }
+  </style>
+</head>
+<body>
+  <div class="search-area">
+    <div class="search-box" id="searchBox">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+      <input type="text" id="searchInput" placeholder="Cari nomor KPM, kode material, spesifikasi, driver, PIC..." autocomplete="off" spellcheck="false">
+      <button class="clear-btn" id="clearBtn" title="Bersihkan">&times;</button>
+    </div>
+  </div>
+
+  <div class="list-wrap" id="listWrap"></div>
+
+  <div class="footer">
+    <span id="sourceTag"></span>
+    <span id="statusText"></span>
+    <span id="countText"></span>
+  </div>
+
+  <script>
+    // Nilai yang di-inject dari server (SearchBar.gs)
+    var INITIAL_KEYWORD = <?!= initialKeywordJson ?>;
+    var SHEET_NAME = <?!= sheetNameJson ?>;
+    var KEYWORD_RANGE = <?!= keywordRangeJson ?>;
+
+    var input = document.getElementById('searchInput');
+    var clearBtn = document.getElementById('clearBtn');
+    var listWrap = document.getElementById('listWrap');
+    var statusText = document.getElementById('statusText');
+    var countText = document.getElementById('countText');
+    var sourceTag = document.getElementById('sourceTag');
+    var searchBox = document.getElementById('searchBox');
+
+    var currentResults = [];
+    var activeIndex = -1;
+    var searchToken = 0;
+    var debounceTimer = null;
+    var selecting = false;
+
+    // ---------- Helpers ----------
+    function setStatus(text, kind) {
+      statusText.textContent = text || '';
+      statusText.className = kind || '';
+    }
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    /**
+     * Sorot kata kunci pada teks. Hanya segmen teks biasa yang dibungkus <mark>,
+     * sehingga tag dan entity HTML hasil escape tidak pernah rusak.
+     */
+    function highlight(text, keyword) {
+      var safe = escapeHtml(text);
+      if (!keyword) return safe;
+
+      var words = String(keyword).split(/\s+/).filter(function (w) { return w.length >= 2; });
+      if (!words.length) return safe;
+
+      var parts = safe.split(/(&[#a-z0-9]+;|<[^>]*>)/i);
+      for (var p = 0; p < parts.length; p++) {
+        if (!parts[p]) continue;
+        if (parts[p].charAt(0) === '<') continue;
+        if (/^&[#a-z0-9]+;$/i.test(parts[p])) continue;
+        for (var i = 0; i < words.length; i++) {
+          var pattern = words[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          try {
+            var re = new RegExp('(' + pattern + ')', 'gi');
+            parts[p] = parts[p].replace(re, '\u0001$1\u0002');
+          } catch (e) { }
+        }
+      }
+      return parts.join('')
+        .replace(/\u0001/g, '<mark>')
+        .replace(/\u0002/g, '</mark>');
+    }
+
+    // ---------- Rendering ----------
+    function renderState(title, message) {
+      listWrap.innerHTML =
+        '<div class="state">' +
+        '<div class="title">' + escapeHtml(title) + '</div>' +
+        '<div>' + message + '</div>' +
+        '</div>';
+    }
+
+    function renderResults(keyword) {
+      if (!currentResults.length) {
+        renderState(
+          'Tidak ada hasil',
+          'Tidak ditemukan baris yang mirip dengan <b>' + escapeHtml(keyword) + '</b>.<br>' +
+          'Coba kata kunci yang lebih pendek.'
+        );
+        return;
+      }
+
+      var html = '';
+      for (var i = 0; i < currentResults.length; i++) {
+        var r = currentResults[i];
+        html +=
+          '<div class="item" data-index="' + i + '" data-row="' + r.row + '">' +
+            '<div class="row-body">' +
+              '<div class="row-title">' + highlight(r.title, keyword) + '</div>' +
+              (r.detail ? '<div class="row-detail">' + highlight(r.detail, keyword) + '</div>' : '') +
+            '</div>' +
+            '<span class="row-num">' + r.row + '</span>' +
+          '</div>';
+      }
+
+      listWrap.innerHTML = html;
+      activeIndex = -1;
+
+      var items = listWrap.querySelectorAll('.item');
+      for (var j = 0; j < items.length; j++) {
+        items[j].addEventListener('click', onClickItem);
+        items[j].addEventListener('mouseenter', onHoverItem);
+      }
+    }
+
+    function onClickItem(ev) {
+      selectIndex(parseInt(ev.currentTarget.getAttribute('data-index'), 10), true);
+    }
+
+    function onHoverItem(ev) {
+      setActive(parseInt(ev.currentTarget.getAttribute('data-index'), 10), false);
+    }
+
+    function setActive(idx, scrollIntoView) {
+      var items = listWrap.querySelectorAll('.item');
+      if (!items.length) return;
+      if (idx < 0) idx = 0;
+      if (idx >= items.length) idx = items.length - 1;
+
+      for (var i = 0; i < items.length; i++) {
+        items[i].classList.toggle('active', i === idx);
+      }
+      activeIndex = idx;
+
+      if (scrollIntoView && items[idx].scrollIntoView) {
+        items[idx].scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    // ---------- Selection ----------
+    function selectIndex(idx, closeAfter) {
+      if (selecting) return;
+      var r = currentResults[idx];
+      if (!r) return;
+
+      selecting = true;
+      setStatus('Membuka baris ' + r.row + '\u2026');
+
+      google.script.run
+        .withSuccessHandler(function () {
+          selecting = false;
+          if (closeAfter) {
+            try { google.script.host.close(); } catch (e) { }
+          } else {
+            setStatus('Baris ' + r.row + ' dibuka', 'ok');
+          }
+        })
+        .withFailureHandler(function (err) {
+          selecting = false;
+          setStatus('Gagal: ' + (err && err.message ? err.message : err), 'err');
+        })
+        .goToSearchRow(r.row);
+    }
+
+    // ---------- Search ----------
+    function runSearch(immediate) {
+      var keyword = input.value.trim();
+      clearBtn.style.display = keyword ? 'block' : 'none';
+
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+
+      if (!keyword) {
+        currentResults = [];
+        countText.textContent = '';
+        setStatus('');
+        renderState(
+          'Ketik kata kunci',
+          'Kata kunci awal dibaca dari sel <code>' + escapeHtml(KEYWORD_RANGE) + '</code> ' +
+          'pada sheet <b>' + escapeHtml(SHEET_NAME) + '</b>.'
+        );
+        return;
+      }
+
+      var myToken = ++searchToken;
+
+      var fire = function () {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (myToken !== searchToken) return; // hasil usang
+            currentResults = (res && res.results) ? res.results : [];
+
+            if (!currentResults.length) {
+              setStatus('');
+              countText.textContent = '';
+            } else {
+              setStatus(currentResults.length + ' ditampilkan');
+              countText.textContent = (res.total || currentResults.length) +
+                ' dari ' + (res.scannedRows || 0) + ' baris';
+            }
+            renderResults(keyword);
+          })
+          .withFailureHandler(function (err) {
+            if (myToken !== searchToken) return;
+            currentResults = [];
+            countText.textContent = '';
+            setStatus('Pencarian gagal', 'err');
+            renderState('Pencarian gagal', escapeHtml(err && err.message ? err.message : String(err)));
+          })
+          .searchKpmRows(keyword, 60);
+      };
+
+      if (immediate) fire();
+      else debounceTimer = setTimeout(fire, 180);
+    }
+
+    // ---------- Events ----------
+    input.addEventListener('focus', function () { searchBox.classList.add('focused'); });
+    input.addEventListener('blur', function () { searchBox.classList.remove('focused'); });
+    input.addEventListener('input', function () { runSearch(false); });
+
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        if (currentResults.length) setActive(activeIndex < 0 ? 0 : activeIndex + 1, true);
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (currentResults.length) setActive(activeIndex <= 0 ? 0 : activeIndex - 1, true);
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (!currentResults.length) runSearch(true);
+        else selectIndex(activeIndex < 0 ? 0 : activeIndex, true);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        try { google.script.host.close(); } catch (e) { }
+      }
+    });
+
+    clearBtn.addEventListener('click', function () {
+      input.value = '';
+      input.focus();
+      runSearch(true);
+    });
+
+    // ---------- Boot ----------
+    (function init() {
+      sourceTag.textContent = KEYWORD_RANGE;
+      input.value = INITIAL_KEYWORD || '';
+      input.focus();
+      runSearch(true);
+    })();
+  </script>
+</body>
+</html>

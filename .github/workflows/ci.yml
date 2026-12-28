@@ -35,7 +35,7 @@ jobs:
             apps/mobile/package-lock.json
 
       - name: 🛡️ Verify Cryptographic Integrity Seal
-        run: node scripts/seal_integrity.mjs
+        run: node scripts/gas/seal_integrity.mjs
 
       - name: 🔎 Syntax Check GAS & Dialog Scripts
         run: npm run check:gas
@@ -64,6 +64,6 @@ jobs:
         run: npm run build
 
       - name: 🔍 Run Deep Monorepo Audit Scan
-        run: node scripts/deep_scan.mjs
+        run: node scripts/tools/deep_scan.mjs
 
 
