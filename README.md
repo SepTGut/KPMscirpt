@@ -86,51 +86,51 @@ flowchart TD
 
 ```text
 KPMscirpt/
-├── .agents/                 # AI agents, rules & automated workflows
-├── .github/                 # GitHub Actions CI/CD workflows
-│   ├── workflows/ci.yml     # Build test & cryptographic seal validator
-│   ├── workflows/lint.yml   # Markdown standards validator
+├── .agents/                      # AI agents, rules & automated workflows
+├── .github/                      # GitHub Actions CI/CD workflows
+│   ├── workflows/ci.yml          # Build test & cryptographic seal validator
+│   ├── workflows/lint.yml        # Markdown standards validator
 │   └── workflows/release-apk.yml # Automated signed APK publisher
-├── apps/                    # 3 Komponen Inti Sistem (GAS, Web, Mobile APK)
-│   ├── gas/                 # Backend Google Apps Script & Add-on Sheet (Clasp rootDir: "apps/gas")
-│   │   ├── About.gs         # Proteksi Digital Seal Anti-Tamper Kriptografis
-│   │   ├── Auth.gs          # Autentikasi User, QR Tokens & ST Master Bypass
-│   │   ├── Code.gs          # Custom Menu Spreadsheet & Trigger Lifecycle
-│   │   ├── FixFormat.gs     # Utilitas Normalisasi Nomor 3-Digit & Format Kolom
-│   │   ├── Gps.gs           # Generator Link GPS, Router & Sheet T.Log
-│   │   ├── KpmAction.gs     # Mutasi KPM, Edit Material & State Machine
-│   │   ├── KpmMonitor.gs    # Engine Query Monitoring & In-Memory Caching
-│   │   ├── KPMn.gs          # Konstanta Kolom, Print KPM & Formula Spreadsheet
-│   │   ├── Router.gs        # HTTP Dispatcher (doGet/doPost) & Concurrency Lock
-│   │   ├── Storage.gs       # Manajemen Folder & Upload Foto Google Drive
-│   │   ├── WebConfig.gs     # System Enums, Error Envelope & Formula Injection Sanitizer
-│   │   └── appsscript.json  # Manifest Google Apps Script
-│   ├── web/                 # Unified Vue 3 Web Application (Admin, Radar, Driver)
-│   │   ├── api/             # Vercel Serverless Function Proxy
-│   │   ├── src/             # Vue 3 source (Composables, Components, Services)
-│   │   ├── Dockerfile       # Multi-stage production container
-│   │   └── server.mjs       # Standalone high-performance Node.js server
-│   └── mobile/              # Native Android Driver App (Capacitor 7)
-│       ├── android/         # Android Native project & Gradle Wrapper
-│       ├── releases/        # File APK Release (Signed/Unsigned)
-│       └── build-apk.ps1    # Script kompilasi 1-klik APK
-├── assets/                  # Aset Proyek & Dokumen Fisik
-│   └── qr-codes/            # File PNG QR Code & Template Cetak Kartu ID A4
-├── presentation/            # Deck Presentasi HTML & Aset Visual Terpadu
-│   ├── index.html           # Slide deck interaktif
-│   └── assets/              # Diagram & screenshot UI terverifikasi
-├── docs/                    # Dokumentasi Teknis & Riwayat Proyek
-│   ├── changelog.md         # Catatan pembaruan per rilis
-│   └── archive/             # Arsip historis
-├── scripts/                 # Development, Test, Benchmark & Sync CLI Tools
-│   ├── tests/               # Unit & integration test harnesses
-│   ├── bench/               # Benchmark & profiler SearchBar / GAS hotspots
-│   ├── gas/                 # Sintaks checker, seal integrity & sync-gas.ps1
-│   └── tools/               # Deep scan, QR generator, presentation assets & git-sync
-├── docker-compose.yml       # Production container orchestration
-├── database.rules.json      # Firebase RTDB Security Rules
-├── package.json             # Root monorepo automation scripts
-└── README.md                # Dokumentasi arsitektur utama
+├── apps/                         # 3 Komponen Inti Sistem (GAS, Web, Mobile APK)
+│   ├── gas/                      # Backend Google Apps Script & Add-on Sheet (Clasp rootDir: "apps/gas")
+│   │   ├── About.gs              # Proteksi Digital Seal Anti-Tamper Kriptografis
+│   │   ├── Auth.gs               # Autentikasi User, QR Tokens & ST Master Bypass
+│   │   ├── Code.gs               # Custom Menu Spreadsheet & Trigger Lifecycle
+│   │   ├── FixFormat.gs          # Utilitas Normalisasi Nomor 3-Digit & Format Kolom
+│   │   ├── Gps.gs                # Generator Link GPS, Router & Sheet T.Log
+│   │   ├── KpmAction.gs          # Mutasi KPM, Edit Material & State Machine
+│   │   ├── KpmMonitor.gs         # Engine Query Monitoring & In-Memory Caching
+│   │   ├── KPMn.gs               # Konstanta Kolom, Print KPM & Formula Spreadsheet
+│   │   ├── Router.gs             # HTTP Dispatcher (doGet/doPost) & Concurrency Lock
+│   │   ├── Storage.gs            # Manajemen Folder & Upload Foto Google Drive
+│   │   ├── WebConfig.gs          # System Enums, Error Envelope & Formula Injection Sanitizer
+│   │   └── appsscript.json       # Manifest Google Apps Script
+│   ├── web/                      # Unified Vue 3 Web Application (Admin, Radar, Driver)
+│   │   ├── api/                  # Vercel Serverless Function Proxy
+│   │   ├── src/                  # Vue 3 source (Composables, Components, Services)
+│   │   ├── Dockerfile            # Multi-stage production container
+│   │   └── server.mjs            # Standalone high-performance Node.js server
+│   └── mobile/                   # Native Android Driver App (Capacitor 7)
+│       ├── android/              # Android Native project & Gradle Wrapper
+│       ├── releases/             # File APK Release (Signed/Unsigned)
+│       └── build-apk.ps1         # Script kompilasi 1-klik APK
+├── assets/                       # Aset Proyek & Dokumen Fisik
+│   └── qr-codes/                 # File PNG QR Code & Template Cetak Kartu ID A4
+├── presentation/                 # Deck Presentasi HTML & Aset Visual Terpadu
+│   ├── index.html                # Slide deck interaktif
+│   └── assets/                   # Diagram & screenshot UI terverifikasi
+├── docs/                         # Dokumentasi Teknis & Riwayat Proyek
+│   ├── changelog.md              # Catatan pembaruan per rilis
+│   └── archive/                  # Arsip historis
+├── scripts/                      # Development, Test, Benchmark & Sync CLI Tools
+│   ├── tests/                    # Unit & integration test harnesses
+│   ├── bench/                    # Benchmark & profiler SearchBar / GAS hotspots
+│   ├── gas/                      # Sintaks checker, seal integrity & sync-gas.ps1
+│   └── tools/                    # Deep scan, QR generator, presentation assets & git-sync
+├── docker-compose.yml            # Production container orchestration
+├── database.rules.json           # Firebase RTDB Security Rules
+├── package.json                  # Root monorepo automation scripts
+└── README.md                     # Dokumentasi arsitektur utama
 ```
 
 ---
