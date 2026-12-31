@@ -6,7 +6,9 @@ import App from './App.vue'
 import Icon from './components/Icon.vue'
 import router from './router/index.js'
 
-injectSpeedInsights()
+if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+  injectSpeedInsights()
+}
 
 const app = createApp(App)
 const pinia = createPinia()

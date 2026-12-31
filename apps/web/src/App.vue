@@ -210,7 +210,7 @@ onUnmounted(() => {
   <!-- PUBLIC ROUTES: Login, Recipient Confirm, Checker Gate, 404 -->
   <template v-if="isPublicRoute">
     <div class="min-h-screen bg-google-surface-50 dark:bg-dark-bg text-slate-800 dark:text-slate-100 flex flex-col font-sans">
-      <div class="google-bar shrink-0"></div>
+      <div v-if="route.name !== 'login'" class="google-bar shrink-0"></div>
 
       <!-- Public Top Bar (Shown for public confirm, gate, and 404 views) -->
       <header v-if="route.name !== 'login'" class="border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl px-4 py-3 sm:px-6 flex items-center justify-between sticky top-0 z-20 shadow-2xs">

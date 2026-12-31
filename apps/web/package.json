@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "deploy:cf": "cf deploy",
     "start": "node server.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -24,14 +25,16 @@
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@pinia/testing": "^2.0.1",
-    "@vitejs/plugin-vue": "^5.2.1",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.5.0",
     "autoprefixer": "^10.4.20",
+    "cf": "^1.4.0",
     "jsdom": "^29.1.1",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
-    "vite": "^6.0.7",
+    "vite": "^7.3.8",
     "vitest": "^4.1.11"
   }
 }

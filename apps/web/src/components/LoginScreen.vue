@@ -101,7 +101,7 @@ function initGis() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-google-surface-50 dark:bg-dark-bg text-slate-800 dark:text-slate-100 flex flex-col justify-center items-center px-4 py-8 relative overflow-hidden transition-colors duration-200">
+  <div class="w-full min-h-screen bg-google-surface-50 dark:bg-dark-bg text-slate-800 dark:text-slate-100 flex flex-col justify-center items-center px-4 py-8 relative overflow-hidden transition-colors duration-200">
     <!-- Google 4-Color Accent Top Bar -->
     <div class="google-bar fixed top-0 left-0 right-0 z-30"></div>
 
@@ -118,8 +118,8 @@ function initGis() {
     </div>
 
     <!-- Ambient Subtle Glows -->
-    <div class="absolute -top-32 -left-32 w-80 h-80 rounded-full bg-google-blue-500/15 dark:bg-google-blue-500/10 blur-3xl pointer-events-none animate-pulseGlow"></div>
-    <div class="absolute -bottom-32 -right-32 w-80 h-80 rounded-full bg-google-green-500/15 dark:bg-google-green-500/10 blur-3xl pointer-events-none animate-pulseGlow" style="animation-delay: 1.5s;"></div>
+    <div class="absolute -top-32 -left-32 w-96 h-96 rounded-full bg-google-blue-500/15 dark:bg-google-blue-500/10 blur-3xl pointer-events-none animate-pulseGlow"></div>
+    <div class="absolute -bottom-32 -right-32 w-96 h-96 rounded-full bg-google-green-500/15 dark:bg-google-green-500/10 blur-3xl pointer-events-none animate-pulseGlow" style="animation-delay: 1.5s;"></div>
 
     <div class="w-full max-w-md bg-white/95 dark:bg-dark-card/95 backdrop-blur-xl rounded-3xl shadow-2xl border border-slate-200/90 dark:border-slate-800/90 overflow-hidden animate-scaleIn relative z-10 transition-colors">
       <!-- Header -->
@@ -201,13 +201,13 @@ function initGis() {
           <div class="flex items-center justify-between mb-1.5">
             <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400">Pilih Cepat Akun Staff:</span>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          <div class="flex flex-wrap gap-1.5">
             <button
               v-for="acc in quickAccounts"
               :key="acc.u"
               type="button"
               @click="fillAccount(acc)"
-              class="py-1.5 px-2 rounded-xl text-[10.5px] font-bold border transition-all text-center truncate active:scale-95 cursor-pointer"
+              class="flex-auto py-1.5 px-2.5 rounded-xl text-[10.5px] font-bold border transition-all text-center whitespace-nowrap active:scale-95 cursor-pointer"
               :class="username === acc.u
                 ? 'bg-google-blue-50 dark:bg-blue-950/60 border-google-blue-400 text-google-blue-700 dark:text-blue-300 ring-1 ring-google-blue-400'
                 : 'bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'"
@@ -232,8 +232,8 @@ function initGis() {
         <!-- Divider -->
         <div class="relative my-4">
           <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-200 dark:border-slate-800"></div></div>
-          <div class="relative flex justify-center text-[10.5px] uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 bg-white dark:bg-dark-card px-2">
-            atau
+          <div class="relative flex justify-center text-[10.5px] uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500">
+            <span class="bg-white dark:bg-dark-card px-2.5">atau</span>
           </div>
         </div>
 

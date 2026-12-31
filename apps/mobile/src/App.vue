@@ -542,7 +542,7 @@ function safeGetGasUrl() {
   try {
     return getActiveGasUrl()
   } catch {
-    return localStorage.getItem('kpm_gas_url') || 'https://script.google.com/macros/s/AKfycbz1XwsnPkZ7-gqV8CMgeg0GWpp6jLn13nR_CTqSWppVgYwr4IpqSIA710W8OUQz43g2IA/exec'
+    return localStorage.getItem('kpm_gas_url') || ''
   }
 }
 

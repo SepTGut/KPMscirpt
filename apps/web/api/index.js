@@ -32,9 +32,9 @@ function applySecurityHeaders(res) {
 }
 
 // Fallback defaults for proxy resilience
-const DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz1XwsnPkZ7-gqV8CMgeg0GWpp6jLn13nR_CTqSWppVgYwr4IpqSIA710W8OUQz43g2IA/exec'
-const DEFAULT_ADMIN_TOKEN = '7fK9xQ2mL8vR4nT6pZ1wC5yH3sD9aJ8uE2gN6bX4qW7rM'
-const DEFAULT_DRIVER_TOKEN = 'A9vX3kP7mQ2rT8zL5nC1wH6dF4sJ9yB7uG2eR8xN5pK3'
+const DEFAULT_SCRIPT_URL = ''
+const DEFAULT_ADMIN_TOKEN = ''
+const DEFAULT_DRIVER_TOKEN = ''
 
 export default async function handler(req, res) {
   const corsOrigin = getCorsOrigin(req)

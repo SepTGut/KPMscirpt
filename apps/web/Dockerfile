@@ -11,7 +11,7 @@ RUN npm ci
 
 # Copy source and compile production bundle
 COPY . .
-RUN npm run build
+RUN DOCKER_BUILD=1 npm run build
 
 # ============================================
 # Stage 2: Minimal Production Server (~100MB)
